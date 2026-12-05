@@ -57,10 +57,31 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(d(24), d(26), d(24), d(6))
         }
-        header.addView(Ui.label(this, 13f, Ui.accent(dark), "LEAF").apply {
+        val leaf = Ui.label(this, 13f, Ui.accent(dark), "LEAF").apply {
             letterSpacing = 0.22f
             typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        })
+        }
+        val settings = TextView(this).apply {
+            // The variation selector asks for the text glyph instead of a colour emoji.
+            text = "\u2699\uFE0E"
+            textSize = 21f
+            gravity = Gravity.CENTER
+            minWidth = d(48)
+            minHeight = d(48)
+            setTextColor(Ui.dim(dark))
+            isClickable = true
+            contentDescription = "Settings"
+            setOnClickListener {
+                startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
+            }
+        }
+        val headerTop = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(leaf, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(settings, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }
+        header.addView(headerTop, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         header.addView(Ui.label(this, 30f, Ui.text(dark), "Read documents").apply {
             typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
         })

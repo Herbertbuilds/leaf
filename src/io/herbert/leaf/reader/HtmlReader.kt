@@ -29,7 +29,7 @@ class HtmlReader(
     private val chapters: List<Chapter>,
     private val baseUrl: String?,
     private var dark: Boolean,
-    private val fontPx: Int,
+    private var fontPx: Int,
     private val kind: PageKind = PageKind.TEXT,
 ) : Reader {
 
@@ -173,8 +173,9 @@ class HtmlReader(
 
     override val view: View = web
     override val controls: View? get() = bar
-    // Slide text is sized in vw so it scales with the canvas; pinch zoom does the rest.
     override val searchable: Boolean = true
+    // Slide text is sized in vw so it scales with the canvas; pinch zoom does the rest.
+    override val textScalable: Boolean get() = !deck
 
     override fun contents(): List<String> = chapters.map { it.title }
 
@@ -183,6 +184,12 @@ class HtmlReader(
         this.index = index
         load()
         web.scrollTo(0, 0)
+    }
+
+    override fun textScale(delta: Int) {
+        fontPx = (fontPx + delta).coerceIn(11, 34)
+        pendingScroll = web.scrollY
+        load()
     }
 
     override fun themeChanged(dark: Boolean) {

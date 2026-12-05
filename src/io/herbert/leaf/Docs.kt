@@ -2,6 +2,7 @@ package io.herbert.leaf
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.provider.OpenableColumns
 import org.json.JSONArray
@@ -255,9 +256,42 @@ object Docs {
 
 object Prefs {
     private fun p(ctx: Context) = ctx.getSharedPreferences("leaf", Context.MODE_PRIVATE)
-    fun dark(ctx: Context): Boolean = p(ctx).getBoolean("dark", true)
-    fun setDark(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("dark", v).apply()
+
+    /** Theme choices, in the order the settings chooser lists them. */
+    const val THEME_SYSTEM = 0
+    const val THEME_LIGHT = 1
+    const val THEME_DARK = 2
+
+    fun theme(ctx: Context): Int {
+        val prefs = p(ctx)
+        val stored = prefs.getInt("theme", -1)
+        // Builds before the settings screen stored only a dark boolean; keep that choice
+        // for people who already picked one.
+        return if (stored in THEME_SYSTEM..THEME_DARK) stored
+        else if (prefs.getBoolean("dark", true)) THEME_DARK else THEME_LIGHT
+    }
+
+    fun setTheme(ctx: Context, mode: Int) {
+        p(ctx).edit().putInt("theme", mode.coerceIn(THEME_SYSTEM, THEME_DARK)).apply()
+    }
+
+    private fun systemDark(ctx: Context): Boolean =
+        (ctx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
+            Configuration.UI_MODE_NIGHT_YES
+
+    /** Resolved theme: "follow system" answers the system's current choice. */
+    fun dark(ctx: Context): Boolean = when (theme(ctx)) {
+        THEME_SYSTEM -> systemDark(ctx)
+        THEME_LIGHT -> false
+        else -> true
+    }
+
     fun fontPx(ctx: Context): Int = p(ctx).getInt("font", 17).coerceIn(11, 34)
+    fun setFontPx(ctx: Context, v: Int) = p(ctx).edit().putInt("font", v).apply()
+
+    /** Keep the screen awake while a document is open. */
+    fun keepAwake(ctx: Context): Boolean = p(ctx).getBoolean("keepAwake", false)
+    fun setKeepAwake(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("keepAwake", v).apply()
 
     private const val POS_PREFIX = "pos:"
 

@@ -17,6 +17,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.window.OnBackInvokedCallback
@@ -483,7 +484,15 @@ class ReaderActivity : Activity() {
 
         content.addView(r.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
-        r.controls?.let { bottomHost.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
+        r.controls?.let {
+            // A little air below the page bar so it does not sit on the gesture area.
+            bottomHost.addView(
+                it,
+                FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    bottomMargin = d(16)
+                }
+            )
+        }
 
         if (key != null) r.restorePosition(if (saved >= 0) saved else r.position())
 
@@ -546,28 +555,49 @@ class ReaderActivity : Activity() {
             // Search lives here rather than in the toolbar: one icon fewer, and it is
             // the first thing in the menu because it is the thing people reach for.
             if (r.searchable) menu.menu.add(0, 7, 0, "Search")
-            menu.menu.add(0, 3, 3, if (dark) "Light theme" else "Dark theme")
+            if (r.textScalable) {
+                menu.menu.add(0, 1, 1, "Bigger text")
+                menu.menu.add(0, 2, 2, "Smaller text")
+            }
             val contents = r.contents()
             if (!contents.isNullOrEmpty() && contents.size > 1) menu.menu.add(0, 4, 4, "Contents")
             if (r.pager && r.pageCount > 1) menu.menu.add(0, 5, 5, "Go to page\u2026")
         }
-        menu.menu.add(0, 6, 6, "File info")
+        menu.menu.add(0, 8, 6, "Settings")
+        menu.menu.add(0, 6, 7, "File info")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                3 -> toggleTheme()
+                1 -> changeText(1)
+                2 -> changeText(-1)
                 4 -> showContents()
                 5 -> askPage()
                 6 -> showInfo()
                 7 -> openSearch()
+                8 -> openSettings()
             }
             true
         }
         menu.show()
     }
 
-    private fun toggleTheme() {
-        dark = !dark
-        Prefs.setDark(this, dark)
+    private fun changeText(delta: Int) {
+        val next = (fontPx + delta).coerceIn(11, 34)
+        if (next == fontPx) return
+        fontPx = next
+        Prefs.setFontPx(this, fontPx)
+        reader?.textScale(delta)
+    }
+
+    private fun openSettings() {
+        startActivityForResult(
+            Intent(this, SettingsActivity::class.java)
+                .putExtra(SettingsActivity.EXTRA_KEEP_DOC, docPath),
+            REQ_SETTINGS
+        )
+    }
+
+    /** A theme changed on the settings screen is applied here without losing the page. */
+    private fun applyTheme() {
         Ui.systemBars(this, dark)
         root.setBackgroundColor(Ui.bg(dark))
         topBar.setBackgroundColor(Ui.surface(dark))
@@ -678,6 +708,31 @@ class ReaderActivity : Activity() {
         else -> String.format("%.1f MB", bytes / 1048576.0)
     }
 
+    override fun onResume() {
+        super.onResume()
+        if (Prefs.keepAwake(this)) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        val next = Prefs.dark(this)
+        if (next != dark) {
+            dark = next
+            applyTheme()
+        }
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != REQ_SETTINGS) return
+        if (data?.getBooleanExtra(SettingsActivity.EXTRA_CACHE_CLEARED, false) != true) return
+        // Other cached files were deleted. Read the open document again so its page
+        // file is rebuilt; its own copy and media were kept for exactly this reason.
+        val uri = intent?.data ?: return
+        releaseReader()
+        open(uri)
+    }
+
     override fun onDestroy() {
         destroyed = true
         generation++
@@ -711,6 +766,8 @@ class ReaderActivity : Activity() {
     companion object {
         /** Display name carried from the recents list; optional for every other caller. */
         const val EXTRA_NAME = "io.herbert.leaf.EXTRA_NAME"
+
+        private const val REQ_SETTINGS = 1002
     }
 }
 

@@ -43,6 +43,17 @@ Search works in everything with real text: TXT, CSV, Markdown, RTF, DOCX, ODT, P
 
 Text documents use Leaf's own matcher (`core/Finder.kt`, covered by the desktop tests). HTML documents use the `WebView`'s native find, which needs no JavaScript.
 
+## Settings
+
+The gear on the home screen, or **⋮ → Settings** while reading, opens one page:
+
+- **Theme** — Dark, Light, or follow the system.
+- **Keep screen on** while a document is open.
+- **Clear cached files**, with the space they take shown next to it; the document you have open is kept.
+- **About** — version, licence, the source repository and a contact address.
+
+The reader menu keeps the things you reach for while reading: Search, Bigger/Smaller text, Contents, Go to page and File info.
+
 ## Why it's fast
 
 - **Zero runtime dependencies.** No AndroidX, no Compose, no Kotlin coroutines runtime. The APK is a couple of hundred KB plus the Kotlin standard library.
@@ -54,11 +65,11 @@ Text documents use Leaf's own matcher (`core/Finder.kt`, covered by the desktop 
 
 ## Install
 
-**From Releases:** download the latest `Leaf-1.5.3.apk` from the [Releases page](https://github.com/Herbertbuilds/leaf/releases/latest) on your phone and open it.
+**From Releases:** download the latest `Leaf-1.5.5.apk` from the [Releases page](https://github.com/Herbertbuilds/leaf/releases/latest) on your phone and open it.
 
 **Sideload your own build (no computer needed)**
 
-1. Copy `dist/Leaf-1.5.3.apk` to the phone (USB, cloud drive, `python3 -m http.server`, and so on).
+1. Copy `dist/Leaf-1.5.5.apk` to the phone (USB, cloud drive, `python3 -m http.server`, and so on).
 2. Open it from the Files app.
 3. When Android says unknown apps are blocked, tap **Settings** and allow installs for the app you opened it from (Files, Chrome, and so on).
 4. Tap **Install**. Play Protect may warn about an unknown developer. That's expected for a self-signed personal build, so choose **Install anyway**.
@@ -66,7 +77,7 @@ Text documents use Leaf's own matcher (`core/Finder.kt`, covered by the desktop 
 **Over USB with adb**
 
 ```bash
-adb install -r dist/Leaf-1.5.3.apk
+adb install -r dist/Leaf-1.5.5.apk
 ```
 
 `adb` ships in Android's platform-tools, not in this repo's toolchain. Install it with your distro package (`sudo pacman -S android-tools`) or download `https://dl.google.com/android/repository/platform-tools-latest-linux.zip`. Turn on **Developer options → USB debugging** on the phone first and accept the RSA fingerprint prompt.
@@ -109,7 +120,7 @@ unzip -q kotlin.zip && rm kotlin.zip
 
 ```bash
 ./test.sh     # parser tests on the desktop JVM
-./build.sh    # → dist/Leaf-1.5.3.apk
+./build.sh    # → dist/Leaf-1.5.5.apk
 ```
 
 `test.sh` needs `tests/lib/kxml2-2.3.0.jar` (43 KB) to stand in for Android's Expat-backed `XmlPullParser`:

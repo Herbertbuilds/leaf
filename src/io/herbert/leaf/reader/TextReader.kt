@@ -27,7 +27,7 @@ class TextReader(
     private val ctx: Context,
     private val chunks: List<String>,
     private var dark: Boolean,
-    private val fontPx: Int,
+    private var fontPx: Int,
     private val mono: Boolean = false,
 ) : Reader {
 
@@ -57,6 +57,15 @@ class TextReader(
 
     override val view: View = list
     override val searchable: Boolean = true
+    override val textScalable: Boolean = true
+
+    override fun textScale(delta: Int) {
+        fontPx = (fontPx + delta).coerceIn(11, 34)
+        val first = list.firstVisiblePosition
+        val top = if (list.childCount > 0) list.getChildAt(0).top else 0
+        adapter.notifyDataSetChanged()
+        list.setSelectionFromTop(first, top)
+    }
 
     override fun themeChanged(dark: Boolean) {
         this.dark = dark
