@@ -18,12 +18,19 @@ object Ooxml {
 
     private class SheetRef(val name: String, val path: String)
 
+    /** Per-cell-style facts the grid needs: bold font, and the number format to apply. */
+    class Styles(
+        val isBold: BooleanArray,
+        val numFmtIds: IntArray,
+        val customFmts: Map<Int, String>,
+    )
+
     fun xlsx(z: ZipFile): List<Chapter> {
         val shared = sharedStrings(z)
-        val bold = boldStyles(z)
+        val styles = cellStyles(z)
         val sheets = sheetRefs(z)
         if (sheets.isEmpty()) return listOf(Chapter("Sheet", "<p>This workbook has no readable sheets.</p>"))
-        return sheets.map { Chapter(it.name, sheet(z, it.path, shared, bold)) }
+        return sheets.map { Chapter(it.name, sheet(z, it.path, shared, styles)) }
     }
 
     /** Shared string table: every <si> (including rich-text runs) becomes one string. */
@@ -51,11 +58,17 @@ object Ooxml {
         return list
     }
 
-    /** Which cellXfs indexes are bold, from xl/styles.xml. Empty when the file has none. */
-    private fun boldStyles(z: ZipFile): BooleanArray {
-        val entry = z.getEntry("xl/styles.xml") ?: return BooleanArray(0)
+    /**
+     * Cell styles from xl/styles.xml: which cellXfs index is bold, and which number
+     * format each one carries. Custom formats are keyed by their numFmtId so a cell can
+     * turn the serial number 45000 into a date the way Excel shows it.
+     */
+    private fun cellStyles(z: ZipFile): Styles {
+        val entry = z.getEntry("xl/styles.xml") ?: return Styles(BooleanArray(0), IntArray(0), emptyMap())
         val fonts = ArrayList<Boolean>()
-        val xfs = ArrayList<Int>()
+        val fontIds = ArrayList<Int>()
+        val xfFmtIds = ArrayList<Int>()
+        val custom = HashMap<Int, String>()
         var section = ""
         var curBold = false
         try {
@@ -73,8 +86,14 @@ object Ooxml {
                             "numFmts", "cellStyles", "dxfs", "tableStyles" -> section = name
                             "font" -> if (section == "fonts") curBold = false
                             "b" -> if (section == "fonts") curBold = true
+                            "numFmt" -> if (section == "numFmts") {
+                                val id = Xmls.attr(xp, "numFmtId")?.toIntOrNull()
+                                val code = Xmls.attr(xp, "formatCode")
+                                if (id != null && code != null) custom[id] = code
+                            }
                             "xf" -> if (section == "cellXfs") {
-                                xfs.add(Xmls.attr(xp, "fontId")?.toIntOrNull() ?: 0)
+                                fontIds.add(Xmls.attr(xp, "fontId")?.toIntOrNull() ?: 0)
+                                xfFmtIds.add(Xmls.attr(xp, "numFmtId")?.toIntOrNull() ?: 0)
                             }
                         }
                     } else if (ev == XmlPullParser.END_TAG) {
@@ -88,7 +107,8 @@ object Ooxml {
             }
         } catch (_: Throwable) {
         }
-        return BooleanArray(xfs.size) { i -> fonts.getOrElse(xfs[i]) { false } }
+        val bold = BooleanArray(fontIds.size) { i -> fonts.getOrElse(fontIds[i]) { false } }
+        return Styles(bold, xfFmtIds.toIntArray(), custom)
     }
 
     /** Sheet names and their real part paths, via workbook.xml + its relationships. */
@@ -162,7 +182,7 @@ object Ooxml {
         return parts.joinToString("/")
     }
 
-    private fun sheet(z: ZipFile, path: String, shared: List<String>, bold: BooleanArray): String {
+    private fun sheet(z: ZipFile, path: String, shared: List<String>, styles: Styles): String {
         val entry = z.getEntry(path) ?: return "<p><i>Empty sheet</i></p>"
         val rows = LinkedHashMap<Int, LinkedHashMap<Int, Cell>>()
         val widths = HashMap<Int, Int>()
@@ -215,9 +235,17 @@ object Ooxml {
                                     }
                                     if (text.isNotEmpty()) {
                                         val numeric = type == null || type == "n" || type == "b"
-                                        val isBold = style >= 0 && style < bold.size && bold[style]
+                                        // A date or decimal style turns the stored number
+                                        // into the text Excel would show; a plain cell keeps
+                                        // the number as-is.
+                                        val shown = if (numeric && isNumber(text)) {
+                                            formatValue(text.trim(), style, styles)
+                                        } else {
+                                            text
+                                        }
+                                        val isBold = style >= 0 && style < styles.isBold.size && styles.isBold[style]
                                         rows.getOrPut(rowNo) { LinkedHashMap() }[col] =
-                                            Cell(text, numeric && isNumber(text), isBold)
+                                            Cell(shown, isNumber(shown), isBold)
                                         if (col > maxCol) maxCol = col
                                         cellCount++
                                     }
@@ -304,6 +332,114 @@ object Ooxml {
         if (partial) sb.append(Xmls.PARTIAL)
         return sb.toString()
     }
+
+    // ---- number formats ---------------------------------------------------------
+
+    /**
+     * The text Excel would display for a numeric cell, given its style. Covers the
+     * built-in date formats (which are what most spreadsheets use) and simple fixed
+     * decimal formats like `0.00`; anything else keeps the stored number.
+     */
+    fun formatValue(raw: String, style: Int, styles: Styles): String {
+        val n = raw.toDoubleOrNull() ?: return raw
+        val id = if (style in styles.numFmtIds.indices) styles.numFmtIds[style] else 0
+        val custom = styles.customFmts[id]
+        return when {
+            custom != null && isDateCode(custom) -> excelDate(n, custom)
+            custom != null -> fixed(n, custom)
+            id in DATE_IDS -> excelDate(n)
+            id in DECIMAL_IDS -> fixed(n, DECIMAL_IDS.getValue(id))
+            else -> plain(n)
+        }
+    }
+
+    /** Test seam: build a [Styles] from raw ids so the desktop JVM can check formatValue. */
+    fun testStyles(cellXfs: IntArray, numFmts: Map<Int, String>): Styles =
+        Styles(BooleanArray(cellXfs.size), cellXfs, numFmts)
+
+    /** Built-in formats Excel reserves for dates and times (ids 14-22 and 45-47). */
+    private val DATE_IDS = setOf(14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47)
+
+    /** Built-in fixed/percent decimal formats worth honouring, mapped to a code. */
+    private val DECIMAL_IDS = mapOf(
+        1 to "0", 2 to "0.00", 3 to "#,##0", 4 to "#,##0.00",
+        9 to "0%", 10 to "0.00%",
+    )
+
+    /** True when a custom format code describes a date or time. */
+    private fun isDateCode(code: String): Boolean {
+        // Only look outside quoted literals and escapes.
+        var quoted = false
+        var i = 0
+        while (i < code.length) {
+            val c = code[i]
+            when {
+                c == '"' -> quoted = !quoted
+                c == '\\' -> i++ // escaped next char
+                !quoted && c in "dmyhs" -> return true
+                !quoted && c in "D M Y H S" -> return true
+            }
+            i++
+        }
+        return false
+    }
+
+    /**
+     * 45000 -> "15/03/2023" by default. A custom [code] that names its fields in another
+     * order (e.g. `yyyy-mm-dd`) is followed; unrecognised date codes fall back to the
+     * default. Serial 1 is 1900-01-01, with Excel's 1900 leap-day quirk.
+     */
+    private fun excelDate(serial: Double, code: String? = null): String {
+        val days = serial.toInt()
+        // Excel thinks 1900 was a leap year; serials past Feb 1900 are one day ahead.
+        val adjusted = if (days >= 60) days - 1 else days
+        val date = java.time.LocalDate.of(1899, 12, 31).plusDays(adjusted.toLong())
+        val yyyy = "%04d".format(date.year)
+        val mm = "%02d".format(date.monthValue)
+        val dd = "%02d".format(date.dayOfMonth)
+        if (code == null) return "$dd/$mm/$yyyy"
+        return formatByCode(code, yyyy, mm, dd)
+    }
+
+    /** Fills the y/m/d (and h/n) tokens of a date-code in the order they appear. */
+    private fun formatByCode(code: String, yyyy: String, mm: String, dd: String): String {
+        val out = StringBuilder()
+        var i = 0
+        var sawToken = false
+        while (i < code.length) {
+            val c = code[i]
+            when {
+                c == '"' -> { // literal, copy until closing quote
+                    i++
+                    while (i < code.length && code[i] != '"') out.append(code[i++])
+                }
+                c == '\\' -> { if (i + 1 < code.length) { out.append(code[i + 1]); i++ } }
+                c in "yY" -> { out.append(yyyy); sawToken = true; while (i + 1 < code.length && code[i + 1] in "yY") i++ }
+                c in "mM" -> { out.append(mm); sawToken = true; while (i + 1 < code.length && code[i + 1] in "mM") i++ }
+                c in "dD" -> { out.append(dd); sawToken = true; while (i + 1 < code.length && code[i + 1] in "dD") i++ }
+                else -> if (c in "-/. ") out.append(c)
+            }
+            i++
+        }
+        return if (sawToken) out.toString().trim() else "$dd/$mm/$yyyy"
+    }
+
+    /** Renders a number with the decimal count a `0.00`-style code asks for. */
+    private fun fixed(n: Double, code: String): String {
+        val dot = code.indexOf('.')
+        if (dot < 0) {
+            if (code.contains('%')) return "${(n * 100).toLong()}%"
+            if (code.contains(',')) return String.format("%,d", n.toLong())
+            return n.toLong().toString()
+        }
+        val decimals = code.drop(dot + 1).count { it == '0' || it == '#' }
+        val pct = if (code.contains('%')) n * 100 else n
+        return String.format("%,.${decimals}f", pct) + if (code.contains('%')) "%" else ""
+    }
+
+    /** A plain number: integers without a trailing `.0`, others as stored. */
+    private fun plain(n: Double): String =
+        if (n == Math.floor(n) && !n.isInfinite()) n.toLong().toString() else n.toString()
 
     private fun isNumber(s: String): Boolean {
         val t = s.trim()

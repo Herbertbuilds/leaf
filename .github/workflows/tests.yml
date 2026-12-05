@@ -41,3 +41,32 @@ jobs:
 
       - name: Run parser tests
         run: ./test.sh
+
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Assemble toolchain and build
+        run: |
+          set -euo pipefail
+          tc="$RUNNER_TEMP/leaf-toolchain"
+          mkdir -p "$tc/sdk/build-tools" "$tc/sdk/platforms"
+          curl -sSL -o "$RUNNER_TEMP/kotlin.zip" \
+            "https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip"
+          unzip -q "$RUNNER_TEMP/kotlin.zip" -d "$tc"
+          ln -s "$JAVA_HOME" "$tc/jdk-17"
+          curl -sSL -o "$RUNNER_TEMP/bt.zip" \
+            "https://dl.google.com/android/repository/build-tools_r36_linux.zip"
+          unzip -q "$RUNNER_TEMP/bt.zip" -d "$RUNNER_TEMP/btraw"
+          mv "$(dirname "$(find "$RUNNER_TEMP/btraw" -name aapt2 -type f | head -1)")" \
+            "$tc/sdk/build-tools/36.0.0"
+          curl -sSL -o "$RUNNER_TEMP/p.zip" \
+            "https://dl.google.com/android/repository/platform-34-ext7_r01.zip"
+          unzip -q "$RUNNER_TEMP/p.zip" -d "$RUNNER_TEMP/praw"
+          mv "$(dirname "$(find "$RUNNER_TEMP/praw" -name android.jar -type f | head -1)")" \
+            "$tc/sdk/platforms/android-34"
+          LEAF_TOOLCHAIN="$tc" ./build.sh

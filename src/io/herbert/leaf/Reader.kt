@@ -22,11 +22,6 @@ interface Reader {
 
     fun themeChanged(dark: Boolean) {}
 
-    val textScalable: Boolean get() = false
-
-    /** delta is +1 or -1, in the reader's own sizing unit. */
-    fun textScale(delta: Int) {}
-
     fun contents(): List<String>? = null
 
     fun goToContents(index: Int) {}

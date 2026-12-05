@@ -15,3 +15,6 @@ tests/lib/
 .idea/
 *.iml
 .DS_Store
+
+# Local Playwright scratch
+.playwright-mcp/

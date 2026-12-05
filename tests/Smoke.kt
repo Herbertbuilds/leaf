@@ -4,7 +4,6 @@ import io.herbert.leaf.core.Head
 import io.herbert.leaf.core.Html
 import io.herbert.leaf.core.Magic
 import io.herbert.leaf.core.Markdown
-import io.herbert.leaf.core.PalmDoc
 import io.herbert.leaf.core.Rtf
 import io.herbert.leaf.core.TextCodec
 
@@ -66,11 +65,6 @@ fun main() {
         "link quotes cannot break the attribute",
         Markdown.toHtml("[a](x\"y)").contains("href=\"x&quot;y\"")
     )
-
-    println("palmdoc")
-    val compressed = bytes(0x61, 0x62, 0x63, 0x80, 0x18)
-    check("back reference", String(PalmDoc.decompress(compressed, 4096)) == "abcabc")
-    check("literal run", String(PalmDoc.decompress(bytes(0x02, 0x68, 0x69), 4096)) == "hi")
 
     println("rtf")
     check("paragraphs", Rtf.toText("{\\rtf1\\ansi Hello\\par World}") == "Hello\nWorld")

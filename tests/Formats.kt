@@ -1,21 +1,17 @@
 import io.herbert.leaf.Fmt
 import io.herbert.leaf.Sniff
 import io.herbert.leaf.core.Html
-import io.herbert.leaf.core.PalmDoc
-import io.herbert.leaf.format.Epub
-import io.herbert.leaf.format.Mobi
 import io.herbert.leaf.format.Odt
 import io.herbert.leaf.format.Docx
 import io.herbert.leaf.format.Ooxml
 import io.herbert.leaf.format.Pptx
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /**
- * Format-layer tests: really builds EPUB/DOCX/XLSX/ODT/MOBI containers in a temp folder,
+ * Format-layer tests: really builds DOCX/XLSX/ODT/PPTX containers in a temp folder,
  * then runs the same parsers the app uses. Runs on a desktop JVM with kxml2 standing in
  * for Android's XML parser, so no device is needed.
  */
@@ -43,100 +39,8 @@ private fun zipTo(file: File, entries: List<Pair<String, String>>, bin: List<Pai
     }
 }
 
-private fun putU16(b: ByteArray, off: Int, v: Int) {
-    b[off] = ((v shr 8) and 0xFF).toByte()
-    b[off + 1] = (v and 0xFF).toByte()
-}
-
-private fun putI32(b: ByteArray, off: Int, v: Int) {
-    b[off] = ((v shr 24) and 0xFF).toByte()
-    b[off + 1] = ((v shr 16) and 0xFF).toByte()
-    b[off + 2] = ((v shr 8) and 0xFF).toByte()
-    b[off + 3] = (v and 0xFF).toByte()
-}
-
-/** Literal-only PalmDOC stream: valid LZ77 input, exercises the decoder end to end. */
-private fun literalCompress(src: ByteArray): ByteArray {
-    val out = ByteArrayOutputStream()
-    for (b in src) {
-        val c = b.toInt() and 0xFF
-        if (c in 0x09..0x7F) {
-            out.write(c)
-        } else {
-            out.write(1)
-            out.write(c)
-        }
-    }
-    return out.toByteArray()
-}
-
-private fun buildMobi(file: File, html: String, compressed: Boolean) {
-    val raw = html.toByteArray()
-    val body = if (compressed) literalCompress(raw) else raw
-
-    val rec0 = ByteArray(16)
-    putU16(rec0, 0, if (compressed) 2 else 1)
-    putI32(rec0, 4, raw.size)
-    putU16(rec0, 8, 1)
-    putU16(rec0, 10, 4096)
-    putU16(rec0, 12, 0)
-
-    val tableEnd = 78 + 2 * 4
-    val header = ByteArray(tableEnd)
-    "BOOKMOBI".toByteArray().copyInto(header, 60)
-    putU16(header, 76, 2)
-    putI32(header, 78, tableEnd)
-    putI32(header, 82, tableEnd + rec0.size)
-
-    file.outputStream().use { out ->
-        out.write(header)
-        out.write(rec0)
-        out.write(body)
-    }
-}
-
 fun main() {
     val tmp = File(System.getProperty("java.io.tmpdir"), "leaf-tests-" + System.nanoTime()).apply { mkdirs() }
-
-    // ---- EPUB ----------------------------------------------------------------
-    println("epub")
-    val epub = File(tmp, "sample.epub")
-    zipTo(
-        epub,
-        listOf(
-            "mimetype" to "application/epub+zip",
-            "META-INF/container.xml" to
-                """<?xml version="1.0"?><container><rootfiles>
-                   <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
-                   </rootfiles></container>""",
-            "OEBPS/content.opf" to
-                """<?xml version="1.0"?><package xmlns="http://www.idpf.org/2007/opf">
-                   <manifest>
-                     <item id="ch1" href="text/ch1.xhtml" media-type="application/xhtml+xml"/>
-                     <item id="ch2" href="text/ch2.xhtml" media-type="application/xhtml+xml"/>
-                     <item id="pic" href="images/pic.png" media-type="image/png"/>
-                   </manifest>
-                   <spine><itemref idref="ch1"/><itemref idref="ch2"/></spine>
-                   </package>""",
-            "OEBPS/text/ch1.xhtml" to
-                """<html><head><title>Chapter One</title></head><body>
-                   <h1>Chapter One</h1><p>Hello <b>world</b>.</p>
-                   <img src="../images/pic.png" alt="pic"/></body></html>""",
-            "OEBPS/text/ch2.xhtml" to
-                """<html><body><h2>Second</h2><p>More text.</p></body></html>""",
-        ),
-        listOf("OEBPS/images/pic.png" to byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)),
-    )
-
-    check("sniff epub", Sniff.detect(epub, "sample.epub") == Fmt.EPUB)
-    val (chapters, base) = Epub.load(epub, File(tmp, "cache"))
-    check("chapter count", chapters.size == 2)
-    check("chapter title from h1", chapters.firstOrNull()?.title == "Chapter One")
-    check("chapter body kept markup", chapters.firstOrNull()?.body?.contains("<b>world</b>") == true)
-    check("image src absolutized", chapters.firstOrNull()?.body?.contains("file://") == true &&
-        chapters.firstOrNull()?.body?.contains("OEBPS/images/pic.png") == true)
-    check("image extracted to cache", File(tmp, "cache/epub/OEBPS/images/pic.png").isFile)
-    check("base url is a dir", base.startsWith("file://") && base.endsWith("/"))
 
     // ---- DOCX ----------------------------------------------------------------
     println("docx")
@@ -455,19 +359,6 @@ fun main() {
             html.contains("<td><p>B</p></td></tr></table>"))
     }
 
-    // ---- MOBI ----------------------------------------------------------------
-    println("mobi")
-    for (compressed in listOf(false, true)) {
-        val mobi = File(tmp, if (compressed) "c.mobi" else "u.mobi")
-        buildMobi(mobi, "<html><body><mbp:pagebreak/><p>Hello MOBI</p><p>second</p></body></html>", compressed)
-        check("sniff mobi (${if (compressed) "lz77" else "stored"})", Sniff.detect(mobi, "x.mobi") == Fmt.MOBI)
-        val text = Mobi.text(mobi)
-        check(
-            "decode (${if (compressed) "lz77" else "stored"})",
-            text.contains("Hello MOBI") && text.contains("second")
-        )
-    }
-
     // ---- plain text ----------------------------------------------------------
     println("text")
     val txt = File(tmp, "notes.md")
@@ -488,6 +379,23 @@ fun main() {
     )
     check("utf16 txt is text", Sniff.detect(utf16, "utf16.txt") == Fmt.TEXT)
 
+    // ---- number formats ------------------------------------------------------
+    println("xlsx number formats")
+    run {
+        val st = Ooxml.testStyles(
+            cellXfs = intArrayOf(0, 14, 22, 2, 164),
+            numFmts = mapOf(164 to "yyyy\\-mm\\-dd"),
+        )
+        fun f(v: String, i: Int) = Ooxml.formatValue(v, i, st)
+        check("integer stays integer", f("42", 0) == "42")
+        check("general decimal", f("1234.5", 0) == "1234.5")
+        check("built-in date 14", f("45000", 1) == "15/03/2023")
+        check("built-in date 22", f("45000", 2) == "15/03/2023")
+        check("two-decimal style", f("3.14159", 3) == "3.14")
+        check("custom iso date", f("45000", 4) == "2023-03-15")
+        check("text style not dated", f("45000", 99) == "45000")
+    }
+
     // ---- supported format policy ---------------------------------------------
     println("supported formats")
     for (name in listOf("a.pdf", "a.DOCX", "a.txt", "a.xlsx", "a.pptx", "a.odt", "a.rtf", "a.md", "a.csv")) {
@@ -503,11 +411,6 @@ fun main() {
     check("cbz is not renderable", !Sniff.renderable(Fmt.CBZ))
     check("text is renderable", Sniff.renderable(Fmt.TEXT))
     check("markdown is renderable", Sniff.renderable(Fmt.MARKDOWN))
-
-    // ---- palmDoc round trip --------------------------------------------------
-    println("palmdoc round trip")
-    val original = ByteArray(400) { (32 + it % 90).toByte() }
-    check("decompress(literalCompress(x)) == x", PalmDoc.decompress(literalCompress(original), 4096).contentEquals(original))
 
     tmp.deleteRecursively()
 

@@ -7,6 +7,7 @@ import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
@@ -15,6 +16,7 @@ import io.herbert.leaf.Reader
 import io.herbert.leaf.SearchSink
 import io.herbert.leaf.Ui
 import io.herbert.leaf.format.Chapter
+import java.io.File
 
 /**
  * Everything that is naturally HTML: EPUB chapters, Word/ODT conversions, spreadsheets
@@ -27,7 +29,7 @@ class HtmlReader(
     private val chapters: List<Chapter>,
     private val baseUrl: String?,
     private var dark: Boolean,
-    private var fontPx: Int,
+    private val fontPx: Int,
     private val kind: PageKind = PageKind.TEXT,
 ) : Reader {
 
@@ -43,6 +45,9 @@ class HtmlReader(
     private var sink: SearchSink? = null
     private var query = ""
 
+    /** Bumped per load so a rewritten page file is never served from the URL cache. */
+    private var loadSeq = 0
+
     init {
         applyWebSettings(web)
         web.setBackgroundColor(if (kind.paper) Color.WHITE else Ui.bg(dark))
@@ -53,6 +58,32 @@ class HtmlReader(
                 if (target.startsWith("#")) return false
                 val current = web.url ?: return true
                 return target.substringBefore('#') != current.substringBefore('#')
+            }
+
+            /**
+             * The page is a file:// origin and its pictures are file:// too, so the
+             * WebView needs file access to draw them. Only the flat media files Leaf
+             * itself unpacked may load; every other request (remote images, content or
+             * arbitrary file paths a document tries to point at) is answered empty.
+             */
+            override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                val url = request?.url ?: return null
+                val scheme = url.scheme?.lowercase()
+                // The page itself is loaded from the media directory; never gate that.
+                if (request.isForMainFrame) return null
+                // Remote fetches never happen: the app has no INTERNET permission, and
+                // this drops them a layer earlier so a document's remote images load
+                // nothing. Local media (file://) is allowed only for the flat image
+                // names Leaf unpacked; other local files a document might point at are
+                // blocked. Everything else (the document itself) loads normally.
+                return when {
+                    scheme == "http" || scheme == "https" -> WebResourceResponse(null, null, null)
+                    scheme == "file" -> {
+                        val name = url.lastPathSegment ?: return WebResourceResponse(null, null, null)
+                        if (HtmlSafety.isLocalMediaSrc(name)) null else WebResourceResponse(null, null, null)
+                    }
+                    else -> null
+                }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -116,14 +147,33 @@ class HtmlReader(
     private fun load() {
         val chapter = chapters.getOrNull(index) ?: return
         val html = kind.html(chapter.body, dark, fontPx)
-        web.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null)
+        // The document is loaded from a file:// page inside the media directory, not
+        // from a data: URL. A data: page has an opaque origin and modern Chromium then
+        // refuses to fetch file:// pictures for it, so pictures never even reach
+        // shouldInterceptRequest. A file:// page and its file:// pictures share an
+        // origin, which is what lets the unpacked media load.
+        val dir = baseUrl?.let { File(it.removePrefix("file://")) }
+        val page = if (dir != null && dir.isDirectory) File(dir, "page.html") else null
+        val wrote = try {
+            page?.writeText(html, Charsets.UTF_8)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+        if (wrote && page != null) {
+            loadSeq++
+            // The query keeps each rewrite out of the URL cache; it does not change how
+            // the relative picture names resolve.
+            web.loadUrl("file://" + page.absolutePath + "?v=" + loadSeq)
+        } else {
+            web.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null)
+        }
         label?.text = "${index + 1} / ${chapters.size}  \u00b7  ${chapter.title}"
     }
 
     override val view: View = web
     override val controls: View? get() = bar
     // Slide text is sized in vw so it scales with the canvas; pinch zoom does the rest.
-    override val textScalable: Boolean get() = !deck
     override val searchable: Boolean = true
 
     override fun contents(): List<String> = chapters.map { it.title }
@@ -133,12 +183,6 @@ class HtmlReader(
         this.index = index
         load()
         web.scrollTo(0, 0)
-    }
-
-    override fun textScale(delta: Int) {
-        fontPx = (fontPx + delta).coerceIn(11, 34)
-        pendingScroll = web.scrollY
-        load()
     }
 
     override fun themeChanged(dark: Boolean) {
@@ -208,7 +252,6 @@ class HtmlReader(
             allowFileAccessFromFileURLs = true
             allowUniversalAccessFromFileURLs = false
             loadsImagesAutomatically = true
-            blockNetworkImage = true
             builtInZoomControls = deck
             setSupportZoom(deck)
             displayZoomControls = false

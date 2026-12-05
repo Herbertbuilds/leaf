@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 #
 # Build Leaf without Gradle: aapt2 -> kotlinc -> d8 -> zipalign -> apksigner.
-# Needs a JRE/JDK 17, Android build-tools 34, platform 34 and the Kotlin compiler.
+# Needs a JRE/JDK 17, Android build-tools, platform 34 and the Kotlin compiler.
 # See README.md for the one-time toolchain setup.
 #
 set -euo pipefail
@@ -12,12 +12,29 @@ BUILD="$PROJ/build"
 DIST="$PROJ/dist"
 
 JAVA_HOME_DIR="$(ls -d "$TC"/jdk-* 2>/dev/null | head -1 || true)"
-BT="$TC/sdk/build-tools/34.0.0"
+BT="${LEAF_BUILD_TOOLS:-}"
+if [ -z "$BT" ]; then
+  BT="$(ls -d "$TC"/sdk/build-tools/* 2>/dev/null | sort -V | tail -1 || true)"
+fi
 PLATFORM="$TC/sdk/platforms/android-34/android.jar"
 KOTLINC="$TC/kotlinc/bin/kotlinc"
 STDLIB="$TC/kotlinc/lib/kotlin-stdlib.jar"
 
-for p in "$JAVA_HOME_DIR" "$BT/aapt2" "$BT/d8" "$BT/apksigner" "$BT/zipalign" "$PLATFORM" "$KOTLINC" "$STDLIB"; do
+# d8 from build-tools 34 (R8 8.2) cannot parse Kotlin 2.0 metadata: it prints
+# "Unexpected error" and still writes a dex. A newer standalone r8.jar, shipped with
+# the Android SDK's cmdline-tools, parses it cleanly. Prefer one when present; the
+# gate below refuses to ship a dex if the chosen backend still reports an error.
+R8_JAR="${LEAF_R8:-}"
+if [ -z "$R8_JAR" ]; then
+  for candidate in \
+      "$HOME/Android/Sdk/cmdline-tools/latest/lib/r8.jar" \
+      "${ANDROID_HOME:-}/cmdline-tools/latest/lib/r8.jar" \
+      "${ANDROID_SDK_ROOT:-}/cmdline-tools/latest/lib/r8.jar"; do
+    if [ -f "$candidate" ]; then R8_JAR="$candidate"; break; fi
+  done
+fi
+
+for p in "$JAVA_HOME_DIR" "$BT/aapt2" "$BT/apksigner" "$BT/zipalign" "$PLATFORM" "$KOTLINC" "$STDLIB"; do
   if [ -z "$p" ] || [ ! -e "$p" ]; then
     echo "Missing toolchain piece: ${p:-JRE/JDK}" >&2
     echo "See README.md -> 'Building it yourself'." >&2
@@ -50,7 +67,7 @@ echo "==> link manifest"
   -I "$PLATFORM" \
   --manifest "$MANIFEST" \
   --min-sdk-version 26 \
-  --target-sdk-version 34 \
+  --target-sdk-version 35 \
   --version-code "$VERSION_CODE" \
   --version-name "$VERSION_NAME" \
   --auto-add-overlay \
@@ -64,9 +81,37 @@ echo "==> kotlin"
   -d "$BUILD/classes.jar"
 
 echo "==> dex (d8)"
-"$BT/d8" --release --min-api 26 --lib "$PLATFORM" \
-  --output "$BUILD/dex" \
-  "$BUILD/classes.jar" "$STDLIB"
+DEX_LOG="$BUILD/d8.log"
+# d8 reports Kotlin metadata it cannot parse as a WARNING and still writes dex, so a
+# release APK built on that warning is shipping a result the tool calls "Unexpected
+# error". Use a modern standalone r8.jar when one is available, otherwise the
+# build-tools d8; either way the dex output is only accepted when it is error-free.
+if [ -n "$R8_JAR" ]; then
+  if ! "$JAVA_HOME/bin/java" -cp "$R8_JAR" com.android.tools.r8.D8 \
+      --release --min-api 26 --lib "$PLATFORM" \
+      --output "$BUILD/dex" \
+      "$BUILD/classes.jar" "$STDLIB" 2>"$DEX_LOG"; then
+    cat "$DEX_LOG" >&2
+    echo "d8 failed; no APK produced." >&2
+    exit 1
+  fi
+else
+  if ! "$BT/d8" --release --min-api 26 --lib "$PLATFORM" \
+      --output "$BUILD/dex" \
+      "$BUILD/classes.jar" "$STDLIB" 2>"$DEX_LOG"; then
+    cat "$DEX_LOG" >&2
+    echo "d8 failed; no APK produced." >&2
+    exit 1
+  fi
+fi
+if grep -qiE "unexpected error|malformed kotlin.Metadata" "$DEX_LOG"; then
+  echo "d8 reported a Kotlin-metadata error; refusing to ship the APK:" >&2
+  grep -iE -A2 -m5 "unexpected error|malformed kotlin.Metadata" "$DEX_LOG" >&2 || true
+  echo >&2
+  echo "Set LEAF_R8 to a newer r8.jar (the Android SDK's cmdline-tools ships one)" >&2
+  echo "or LEAF_BUILD_TOOLS to a build-tools dir whose d8 matches this Kotlin." >&2
+  exit 1
+fi
 
 echo "==> package"
 python3 - "$BUILD/app.unsigned.apk" "$BUILD/dex/classes.dex" <<'PY'

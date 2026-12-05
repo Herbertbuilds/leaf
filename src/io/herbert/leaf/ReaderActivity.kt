@@ -171,9 +171,8 @@ class ReaderActivity : Activity() {
         backView = TextView(this).apply {
             text = "\u2039"
             textSize = 26f
+            gravity = Gravity.CENTER
             setTextColor(Ui.text(dark))
-            // Wide enough for a full thumb-sized tap target.
-            setPadding(d(12), 0, d(16), 0)
             isClickable = true
             setOnClickListener { finish() }
             contentDescription = "Back"
@@ -182,6 +181,7 @@ class ReaderActivity : Activity() {
 
         titleView = TextView(this).apply {
             textSize = 15f
+            gravity = Gravity.CENTER
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.MIDDLE
             setTextColor(Ui.text(dark))
@@ -191,18 +191,20 @@ class ReaderActivity : Activity() {
         menuView = TextView(this).apply {
             text = "\u22ee"
             textSize = 21f
+            gravity = Gravity.CENTER
             setTextColor(Ui.text(dark))
-            // Wide enough for a full thumb-sized tap target.
-            setPadding(d(16), 0, d(20), 0)
             isClickable = true
             setOnClickListener { showMenu() }
             contentDescription = "Menu"
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
 
-        topBar.addView(backView, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
-        topBar.addView(titleView, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        topBar.addView(menuView, LinearLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT))
+        // Both buttons are the same width (a full tap target) so the title, which takes
+        // the space between them, sits in the exact centre of the bar.
+        val side = d(48)
+        topBar.addView(backView, LinearLayout.LayoutParams(side, MATCH_PARENT))
+        topBar.addView(titleView, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
+        topBar.addView(menuView, LinearLayout.LayoutParams(side, MATCH_PARENT))
 
         content = FrameLayout(this)
 
@@ -216,6 +218,7 @@ class ReaderActivity : Activity() {
         root.addView(bottomHost, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         setContentView(root)
+        Ui.insets(this, root)
     }
 
     // ---- search bar ------------------------------------------------------------
@@ -543,10 +546,6 @@ class ReaderActivity : Activity() {
             // Search lives here rather than in the toolbar: one icon fewer, and it is
             // the first thing in the menu because it is the thing people reach for.
             if (r.searchable) menu.menu.add(0, 7, 0, "Search")
-            if (r.textScalable) {
-                menu.menu.add(0, 1, 1, "Bigger text")
-                menu.menu.add(0, 2, 2, "Smaller text")
-            }
             menu.menu.add(0, 3, 3, if (dark) "Light theme" else "Dark theme")
             val contents = r.contents()
             if (!contents.isNullOrEmpty() && contents.size > 1) menu.menu.add(0, 4, 4, "Contents")
@@ -555,8 +554,6 @@ class ReaderActivity : Activity() {
         menu.menu.add(0, 6, 6, "File info")
         menu.setOnMenuItemClickListener { item ->
             when (item.itemId) {
-                1 -> changeText(1)
-                2 -> changeText(-1)
                 3 -> toggleTheme()
                 4 -> showContents()
                 5 -> askPage()
@@ -566,14 +563,6 @@ class ReaderActivity : Activity() {
             true
         }
         menu.show()
-    }
-
-    private fun changeText(delta: Int) {
-        val next = (fontPx + delta).coerceIn(11, 34)
-        if (next == fontPx) return
-        fontPx = next
-        Prefs.setFontPx(this, fontPx)
-        reader?.textScale(delta)
     }
 
     private fun toggleTheme() {
@@ -627,25 +616,13 @@ class ReaderActivity : Activity() {
             .show()
     }
 
-    /** The installed build's version, so the info sheet cannot drift from the manifest. */
-    private val appVersion: String by lazy {
-        try {
-            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
-        } catch (_: Exception) {
-            ""
-        }
-    }
-
     private fun showInfo() {
         val message = buildString {
             append(docName).append("\n\n")
             append("Format: ").append(docFormat.label).append('\n')
             append("Size: ").append(humanSize(docSize)).append('\n')
             append("Pages: ").append(reader?.pageCount?.takeIf { it > 0 } ?: "\u2014").append('\n')
-            if (docPath.isNotEmpty()) append("Cached copy: ").append(docPath).append("\n\n")
-            else append('\n')
-            append(if (appVersion.isEmpty()) "Leaf" else "Leaf $appVersion")
-                .append(" \u00b7 no network access, no tracking, no libraries.")
+            if (docPath.isNotEmpty()) append("Cached copy: ").append(docPath)
         }
         val dlg = Ui.dialogContext(this, dark)
         AlertDialog.Builder(dlg, Ui.dialogTheme(dark))

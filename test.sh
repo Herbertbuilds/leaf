@@ -28,11 +28,16 @@ export PATH="$JAVA_DIR/bin:$PATH"
 
 mkdir -p "$PROJ/build/test"
 "$KOTLINC" \
-  "$PROJ/tests/Smoke.kt" "$PROJ/tests/Formats.kt" "$PROJ/tests/stub" \
+  "$PROJ/tests/Smoke.kt" "$PROJ/tests/Formats.kt" "$PROJ/tests/HtmlSafety.kt" "$PROJ/tests/FormatTable.kt" "$PROJ/tests/stub" \
   "$PROJ/src/io/herbert/leaf/core" "$PROJ/src/io/herbert/leaf/format" "$PROJ/src/io/herbert/leaf/Sniff.kt" \
+  "$PROJ/src/io/herbert/leaf/reader/HtmlSafety.kt" \
   -classpath "$KXML" -nowarn -d "$PROJ/build/test/smoke.jar"
 
 RUN_CP="$PROJ/build/test/smoke.jar:$KXML:$STDLIB"
 "$JAVA_DIR/bin/java" -cp "$RUN_CP" SmokeKt
 echo
 "$JAVA_DIR/bin/java" -cp "$RUN_CP" FormatsKt
+echo
+"$JAVA_DIR/bin/java" -cp "$RUN_CP" HtmlSafetyKt
+echo
+"$JAVA_DIR/bin/java" -cp "$RUN_CP" FormatTableKt

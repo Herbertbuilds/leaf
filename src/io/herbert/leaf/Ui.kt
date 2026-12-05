@@ -8,6 +8,7 @@ import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.view.ContextThemeWrapper
 import android.view.View
+import android.view.WindowInsets
 import android.widget.TextView
 
 /** Palette and the handful of view factories the two activities share. */
@@ -73,6 +74,24 @@ object Ui {
         flags = if (dark) flags and View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR.inv()
         else flags or View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR
         w.decorView.systemUiVisibility = flags
+    }
+
+    /**
+     * From Android 15 (targetSdk 35) the system draws the app edge to edge. Pad the
+     * root column by the status bar on top and the navigation bar at the bottom so the
+     * fixed-height toolbar and the page controls sit inside the safe area. Padding the
+     * root (not the toolbar) keeps the toolbar's own height intact.
+     */
+    fun insets(activity: Activity, root: View) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        activity.window.setDecorFitsSystemWindows(false)
+        val baseTop = root.paddingTop
+        val baseBottom = root.paddingBottom
+        root.setOnApplyWindowInsetsListener { v, ins ->
+            val bars = ins.getInsets(WindowInsets.Type.systemBars())
+            v.setPadding(v.paddingLeft, baseTop + bars.top, v.paddingRight, baseBottom + bars.bottom)
+            ins
+        }
     }
 
     fun label(ctx: Context, sizeSp: Float, color: Int, text: String = ""): TextView =

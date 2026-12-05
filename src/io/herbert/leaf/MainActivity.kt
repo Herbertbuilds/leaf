@@ -151,6 +151,7 @@ class MainActivity : Activity() {
         root.addView(footer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
         setContentView(root)
+        Ui.insets(this, root)
     }
 
     override fun onResume() {

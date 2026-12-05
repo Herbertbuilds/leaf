@@ -258,7 +258,6 @@ object Prefs {
     fun dark(ctx: Context): Boolean = p(ctx).getBoolean("dark", true)
     fun setDark(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("dark", v).apply()
     fun fontPx(ctx: Context): Int = p(ctx).getInt("font", 17).coerceIn(11, 34)
-    fun setFontPx(ctx: Context, v: Int) = p(ctx).edit().putInt("font", v).apply()
 
     private const val POS_PREFIX = "pos:"
 

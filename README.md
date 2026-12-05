@@ -131,14 +131,13 @@ curl -L -o tests/lib/kxml2-2.3.0.jar \
 AndroidManifest.xml          no permissions, two activities
 res/                         adaptive launcher icon only
 src/io/herbert/leaf/
-  core/                      pure Kotlin: magic bytes, chunking, Markdown, RTF, PalmDOC, search
-  format/                    DOCX, XLSX, PPTX, ODT parsers (EPUB/MOBI parsers remain,
-                             tested but no longer reachable from the reader)
+  core/                      pure Kotlin: magic bytes, chunking, Markdown, RTF, search
+  format/                    DOCX, XLSX, PPTX, ODT parsers
   reader/                    page pager, text pager, HTML reader, page cache
   MainActivity.kt            home: picker + recents
   ReaderActivity.kt          reader chrome, search bar, menu, background loading
 tests/Smoke.kt               desktop checks for the pure helpers
-tests/Formats.kt             builds real EPUB/DOCX/XLSX/ODT/MOBI files and parses them
+tests/Formats.kt             builds real DOCX/XLSX/ODT/PPTX files and parses them
 tests/stub/                  desktop XmlPullParser stand-in (kxml2)
 ```
 
@@ -154,7 +153,7 @@ tests/stub/                  desktop XmlPullParser stand-in (kxml2)
 - Most business slides work fine, but highly designed decks may differ from the original.
 
 **XLSX**
-- Shows cell values, not formulas or number formats. A date cell appears as the serial number Excel stores.
+- Shows cell values and the common date and `0.00` number formats. Formulas are not evaluated; unusual custom formats may still show the stored number.
 - Cell colours and borders from the file are not painted. Column widths and bold cells are honoured.
 
 **General**
