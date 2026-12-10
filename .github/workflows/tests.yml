@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The emulator job needs nested virtualisation, which the standard hosted
+  # runners do not expose, so it runs on demand rather than on every push.
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -71,9 +74,14 @@ jobs:
             "$tc/sdk/platforms/android-35"
           LEAF_TOOLCHAIN="$tc" ./build.sh
 
-  # One real Android boot per push is the only way to catch a WebView, insets or
-  # PdfRenderer regression that the desktop parser tests cannot see.
+  # One real Android boot is the only way to catch a WebView, insets or
+  # PdfRenderer regression that the desktop parser tests cannot see. It is kept
+  # off the push path because the hosted runners report "hardware acceleration is
+  # not available" (no /dev/kvm), and an unaccelerated boot does not finish
+  # inside the emulator timeout. Run it from the Actions tab, or set the
+  # LEAF_DEVICE_SMOKE repository variable to 1 to run it on pushes again.
   device-smoke:
+    if: github.event_name == 'workflow_dispatch' || vars.LEAF_DEVICE_SMOKE == '1'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +116,10 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
+          # Software emulation is the only option without /dev/kvm; give the
+          # boot the headroom that takes instead of the 600 s default.
+          disable-linux-hw-accel: true
+          emulator-boot-timeout: 1800
           script: |
             adb install -r dist/Leaf-*.apk
             adb logcat -c
