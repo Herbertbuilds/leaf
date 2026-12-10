@@ -46,6 +46,12 @@ class PageView(context: Context) : View(context) {
             }
             return true
         }
+
+        override fun onScaleEnd(detector: ScaleGestureDetector) {
+            // Render the page again at the zoomed size once the gesture settles. Doing
+            // it per frame would queue a full PDF render for every finger movement.
+            ensureBitmap()
+        }
     })
 
     private val tapDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
@@ -59,6 +65,7 @@ class PageView(context: Context) : View(context) {
             }
             clampPan()
             invalidate()
+            ensureBitmap()
             return true
         }
 
@@ -101,26 +108,34 @@ class PageView(context: Context) : View(context) {
         val c = cache ?: return
         val w = width
         if (w <= 0) return
-        if (bitmap != null && renderedAt == w) return
+        val target = renderWidth()
+        if (bitmap != null && renderedAt == target) return
 
-        val cached = c.peek(index, w)
+        val cached = c.peek(index, target)
         if (cached != null) {
             bitmap = cached
-            renderedAt = w
+            renderedAt = target
             invalidate()
             return
         }
         val want = index
-        c.request(want, w) { bmp ->
-            // A bitmap rendered for an old width would be drawn stretched; the size
-            // change already asked for the right one.
-            if (bmp != null && want == this.index && w == width) {
+        c.request(want, target) { bmp ->
+            // A bitmap rendered for an old width or zoom would be drawn stretched; a
+            // newer request for this page has already replaced this one.
+            if (bmp != null && want == this.index && target == renderWidth()) {
                 bitmap = bmp
-                renderedAt = w
+                renderedAt = target
                 clampPan()
                 invalidate()
             }
         }
+    }
+
+    /** The page is rendered at screen width, and again larger once the user zooms in. */
+    private fun renderWidth(): Int {
+        val w = width.coerceAtLeast(1)
+        if (w >= MAX_RENDER_WIDTH) return w
+        return (w * zoom.coerceIn(1f, 4f)).toInt().coerceIn(w, MAX_RENDER_WIDTH)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -178,5 +193,9 @@ class PageView(context: Context) : View(context) {
 
     private companion object {
         val SQRT2 = sqrt(2f)
+
+        /** A zoomed page is re-rendered up to this width; beyond it the phone is just
+         * upscaling pixels and the bitmap would cost more memory than it is worth. */
+        const val MAX_RENDER_WIDTH = 2048
     }
 }

@@ -11,40 +11,41 @@ object Html {
         // they render as the same characters.
         .replace("\"", "&quot;")
 
-    fun unescape(s: String): String = s
-        .replace("&nbsp;", " ")
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&mdash;", "\u2014")
-        .replace("&ndash;", "\u2013")
-        .replace("&hellip;", "\u2026")
-        .replace("&amp;", "&")
-
-    /** Returns the inside of <body>, with scripts and styles removed. */
-    fun bodyOf(src: String): String {
-        var s = src
-        s = s.replace(Regex("(?is)<script\\b[^>]*>.*?</script>"), "")
-        s = s.replace(Regex("(?is)<style\\b[^>]*>.*?</style>"), "")
-        s = s.replace(Regex("(?is)<!doctype[^>]*>"), "")
-        val m = Regex("(?is)<body\\b[^>]*>(.*?)</body>").find(s)
-        if (m != null) return m.groupValues[1]
-        return s
+    /**
+     * A colour from a document, only when it is a literal CSS colour. Document styles are
+     * copied into the reader's stylesheet, which is markup: an unchecked value could close
+     * the rule and inject elements. Hex and rgb()/rgba() are all Leaf ever needs.
+     */
+    fun cssColor(v: String?): String? {
+        val s = v?.trim() ?: return null
+        if (s.isEmpty() || s.length > 32) return null
+        if (s.startsWith("#") && s.drop(1).all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' }) {
+            return s.takeIf { it.length == 4 || it.length == 7 || it.length == 9 }
+        }
+        if (s.startsWith("rgb(", ignoreCase = true) || s.startsWith("rgba(", ignoreCase = true)) {
+            return s.takeIf { it.last() == ')' && it.all { c -> c.isDigit() || c in ".,%() " || c.isLetter() } }
+        }
+        return null
     }
 
-    /** Crude but predictable HTML to plain text, used for MOBI and unknown markup. */
-    fun stripTags(src: String): String {
-        var s = src
-        s = s.replace(Regex("(?is)<(script|style|head)\\b[^>]*>.*?</\\1>"), " ")
-        s = s.replace(Regex("(?is)<br\\s*/?>"), "\n")
-        s = s.replace(Regex("(?i)</(p|div|h[1-6]|li|tr|blockquote|section|article|pre)>"), "\n")
-        s = s.replace(Regex("(?i)<li\\b[^>]*>"), "\u2022 ")
-        s = s.replace(Regex("<[^>]+>"), "")
-        s = unescape(s)
-        s = s.replace(Regex("[ \\t]+\\n"), "\n").replace(Regex("\\n{3,}"), "\n\n")
-        return s.trim()
+    /** A CSS length (12pt, 1.5em, 4cm) with no room for a rule or element escape. */
+    fun cssLength(v: String?): String? {
+        val s = v?.trim() ?: return null
+        return s.takeIf { CSS_LENGTH.matches(it) }
+    }
+
+    private val CSS_LENGTH = Regex("^[+-]?\\d+(\\.\\d+)?(px|pt|pc|cm|mm|in|em|rem|%)?$")
+
+    /** Plain colour for a `#rrggbb` CSS value; null for anything else. */
+    fun hexColor(v: String?): String? =
+        v?.trim()?.takeIf { it.length == 6 && it.all { c -> c.isDigit() || c in 'a'..'f' || c in 'A'..'F' } }
+
+    /** Text alignment values Leaf emits. Word and ODF spell left/right as start/end. */
+    fun cssAlign(v: String?): String? = when (v) {
+        "left", "start" -> "left"
+        "right", "end" -> "right"
+        "center", "justify", "both" -> if (v == "both") "justify" else v
+        else -> null
     }
 
     /** Escapes text for HTML, keeping runs of spaces visible the way word processors show them. */

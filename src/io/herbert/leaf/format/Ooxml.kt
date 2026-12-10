@@ -38,15 +38,25 @@ object Ooxml {
         val entry = z.getEntry("xl/sharedStrings.xml") ?: return emptyList()
         val list = ArrayList<String>()
         val cur = StringBuilder()
+        var chars = 0
         try {
             z.getInputStream(entry).use { ins ->
                 val xp = Xmls.parser(ins)
                 var ev = xp.eventType
-                while (ev != XmlPullParser.END_DOCUMENT) {
+                while (ev != XmlPullParser.END_DOCUMENT &&
+                    list.size < MAX_SHARED_STRINGS && chars < MAX_SHARED_CHARS
+                ) {
                     when (ev) {
                         XmlPullParser.START_TAG -> when (Xmls.local(xp)) {
                             "si" -> cur.setLength(0)
-                            "t" -> cur.append(Xmls.text(xp))
+                            "t" -> {
+                                val text = Xmls.text(xp)
+                                if (chars < MAX_SHARED_CHARS) {
+                                    val take = minOf(text.length, MAX_SHARED_CHARS - chars)
+                                    cur.append(text, 0, take)
+                                    chars += take
+                                }
+                            }
                         }
                         XmlPullParser.END_TAG -> if (Xmls.local(xp) == "si") list.add(cur.toString())
                     }
@@ -475,6 +485,10 @@ object Ooxml {
     private const val MAX_ROWS = 3000
     private const val MAX_COLS = 100
     private const val MAX_CELLS = 40000
+
+    /** Caps on the shared-string table, independent of the worksheet cell caps. */
+    private const val MAX_SHARED_STRINGS = 200_000
+    private const val MAX_SHARED_CHARS = 8_000_000
 
     /** Longest run of blank rows drawn literally before the gap is summarised. */
     private const val MAX_FILLER_ROWS = 1000

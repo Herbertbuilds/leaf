@@ -1,4 +1,5 @@
 import io.herbert.leaf.core.Chunker
+import io.herbert.leaf.core.Csv
 import io.herbert.leaf.core.Finder
 import io.herbert.leaf.core.Head
 import io.herbert.leaf.core.Html
@@ -81,10 +82,28 @@ fun main() {
     )
 
     println("html")
-    check("strip tags", Html.stripTags("<p>Hello<br>world</p>") == "Hello\nworld")
-    check("body of", Html.bodyOf("<html><head><title>t</title></head><body><p>y</p></body></html>").trim() == "<p>y</p>")
     check("escape", Html.esc("a<b&c") == "a&lt;b&amp;c")
     check("escape quotes", Html.esc("say \"hi\"") == "say &quot;hi&quot;")
+
+    println("css safety")
+    check("hex colour", Html.cssColor("#C00000") == "#C00000")
+    check("rgb colour", Html.cssColor("rgb(1, 2, 3)") == "rgb(1, 2, 3)")
+    check("css escape rejected", Html.cssColor("red;}body{display:none") == null)
+    check("length kept", Html.cssLength("1.5em") == "1.5em")
+    check("length escape rejected", Html.cssLength("1em;}</style><img src=x>") == null)
+    check("non-hex rejected", Html.hexColor("C0000G") == null)
+    check("align whitelisted", Html.cssAlign("both") == "justify" && Html.cssAlign("nonsense") == null)
+
+    println("csv")
+    val csv = Csv.toHtml("name,count\nada,7\n")
+    check("csv header letters", csv.contains("<th>A</th><th>B</th>"))
+    check("csv row numbers", csv.contains("<tr><th>1</th>") && csv.contains("<tr><th>2</th>"))
+    check("csv numeric right aligned", csv.contains("""<td class="n">7</td>"""))
+    check("csv quoted comma", Csv.toHtml("\"a,b\",2").contains("<td>a,b</td>"))
+    check("csv escaped quote", Csv.toHtml("\"say \"\"hi\"\"\",2").contains("say &quot;hi&quot;"))
+    check("csv newline inside quotes", Csv.toHtml("\"x\ny\",2").contains("x\ny"))
+    check("csv semicolon", Csv.toHtml("a;b\n1;2").contains("<th>A</th><th>B</th>"))
+    check("csv empty", Csv.toHtml("   ").contains("Empty sheet"))
 
     println("finder")
     val finderChunks = listOf("Hello world, hello.", "nothing here", "HELLO again")
@@ -98,6 +117,28 @@ fun main() {
     check("limit respected", Finder.all(finderChunks, "l", 3).size == 3)
     check("all l's", Finder.all(finderChunks, "l").size == 7)
     check("accented text", Finder.all(listOf("café CAFÉ"), "café").size == 2)
+
+    // Random input must never throw from the pure parsers. This is a cheap regression
+    // fence for index/surrogate bugs that hand-written examples miss.
+    println("fuzz")
+    val rnd = java.util.Random(20261207L)
+    var fuzzOk = true
+    repeat(300) {
+        val n = rnd.nextInt(400)
+        val bytes = ByteArray(n) { rnd.nextInt(256).toByte() }
+        val text = String(CharArray(n) { (rnd.nextInt(0x250)).toChar() })
+        try {
+            Magic.head(bytes)
+            Markdown.toHtml(text)
+            Rtf.toText(text)
+            Chunker.split(text)
+            Finder.all(listOf(text), "a")
+            Csv.toHtml(text)
+        } catch (_: Throwable) {
+            fuzzOk = false
+        }
+    }
+    check("random input never throws", fuzzOk)
 
     if (failures > 0) {
         println("\n$failures check(s) failed")

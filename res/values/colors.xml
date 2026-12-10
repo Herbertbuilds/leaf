@@ -1,4 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Leaf palette, named by Material 3 role rather than by widget:
+    background          -> screen background          (Ui.bg)
+    surface             -> bars and cards             (Ui.surface)
+    on_surface          -> primary text               (Ui.text)
+    on_surface_variant  -> secondary text             (Ui.dim)
+    primary             -> accent/branding            (Ui.accent)
+    on_primary          -> text/icon on primary fills (Ui.onPrimary)
+    outline             -> card stroke / divider      (Ui.outline)
+    search_hit          -> find-match highlight       (Ui.hitBg)
+
+  Ui resolves these resources at runtime once a Context is bound (see Ui.bind);
+  the literals there are only a pre-bind fallback. Keep the two in step.
+-->
 <resources>
     <color name="ic_launcher_background">#0F1214</color>
+
+    <color name="leaf_background_dark">#0F1214</color>
+    <color name="leaf_background_light">#FBFAF7</color>
+
+    <color name="leaf_surface_dark">#161A1D</color>
+    <color name="leaf_surface_light">#FFFFFF</color>
+
+    <color name="leaf_on_surface_dark">#E8EAED</color>
+    <color name="leaf_on_surface_light">#1B1B1B</color>
+
+    <color name="leaf_on_surface_variant_dark">#8B9297</color>
+    <color name="leaf_on_surface_variant_light">#5F6368</color>
+
+    <color name="leaf_primary_dark">#66D9A8</color>
+    <color name="leaf_primary_light">#0F7B5F</color>
+
+    <color name="leaf_on_primary_dark">#062018</color>
+    <color name="leaf_on_primary_light">#FFFFFF</color>
+
+    <color name="leaf_outline_dark">#14FFFFFF</color>
+    <color name="leaf_outline_light">#0F000000</color>
+
+    <color name="leaf_search_hit_dark">#3C5A4C</color>
+    <color name="leaf_search_hit_light">#FFE9A3</color>
 </resources>

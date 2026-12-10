@@ -3,23 +3,16 @@ package io.herbert.leaf
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Intent
-import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
 import android.os.Build
-import android.text.Editable
 import android.text.InputType
-import android.text.TextUtils
-import android.text.TextWatcher
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import android.widget.EditText
@@ -28,29 +21,10 @@ import android.widget.LinearLayout
 import android.widget.PopupMenu
 import android.widget.TextView
 import io.herbert.leaf.core.Chunker
-import io.herbert.leaf.core.Markdown
-import io.herbert.leaf.core.Rtf
-import io.herbert.leaf.core.TextCodec
-import io.herbert.leaf.format.Chapter
-import io.herbert.leaf.format.Docx
-import io.herbert.leaf.format.Odt
-import io.herbert.leaf.format.Ooxml
-import io.herbert.leaf.format.Pptx
 import io.herbert.leaf.reader.HtmlReader
-import io.herbert.leaf.reader.PageKind
-import io.herbert.leaf.reader.PageSource
 import io.herbert.leaf.reader.PagerReader
-import io.herbert.leaf.reader.PdfSource
 import io.herbert.leaf.reader.TextReader
-import java.io.File
 import java.util.concurrent.Executors
-import java.util.zip.ZipFile
-
-/**
- * HTML a single Word/OpenDocument chapter is allowed to reach: enough for a long
- * chapter, small enough that the WebView never holds a whole book at once.
- */
-private const val DOC_CHARS = 200_000
 
 /**
  * The reading screen. Parsing and copying happen on a background thread; only the
@@ -61,9 +35,8 @@ class ReaderActivity : Activity() {
     private lateinit var root: LinearLayout
     private lateinit var content: FrameLayout
     private lateinit var bottomHost: FrameLayout
-    private lateinit var topBar: LinearLayout
-    private lateinit var titleView: TextView
-    private lateinit var backView: TextView
+    private lateinit var topBar: TopBar
+    private val titleView: TextView get() = topBar.titleView
     private lateinit var menuView: TextView
 
     private var reader: Reader? = null
@@ -82,30 +55,7 @@ class ReaderActivity : Activity() {
     private var generation = 0
     private var destroyed = false
 
-    private lateinit var searchBar: LinearLayout
-    private lateinit var searchField: EditText
-    private lateinit var searchCount: TextView
-    private val searchButtons = ArrayList<TextView>()
-    private val searchDelay = Handler(Looper.getMainLooper())
-    private var searchQuery = ""
-
-    private val runSearch = Runnable {
-        val q = searchField.text?.toString().orEmpty()
-        searchQuery = q
-        val r = reader
-        if (r == null) return@Runnable
-        if (q.trim().isEmpty()) {
-            r.clearSearch()
-            searchCount.text = ""
-            return@Runnable
-        }
-        r.search(q) { current, total ->
-            searchCount.text = when {
-                total <= 0 -> "0"
-                else -> "$current/$total"
-            }
-        }
-    }
+    private lateinit var searchBar: SearchBar
 
     private val io = Executors.newSingleThreadExecutor { r -> Thread(r, "leaf-open") }
 
@@ -141,7 +91,7 @@ class ReaderActivity : Activity() {
      * when the manifest enables it), so API 26-32 come through [onBackPressed] instead.
      */
     private fun handleBack() {
-        if (::searchBar.isInitialized && searchBar.visibility == View.VISIBLE) {
+        if (::searchBar.isInitialized && searchBar.isOpen) {
             closeSearch()
             hideKeyboard()
             return
@@ -162,50 +112,21 @@ class ReaderActivity : Activity() {
             setBackgroundColor(Ui.bg(dark))
         }
 
-        topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Ui.surface(dark))
-            setPadding(d(4), 0, d(4), 0)
-        }
-
-        backView = TextView(this).apply {
-            text = "\u2039"
-            textSize = 26f
-            gravity = Gravity.CENTER
-            setTextColor(Ui.text(dark))
-            isClickable = true
-            setOnClickListener { finish() }
-            contentDescription = "Back"
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-        }
-
-        titleView = TextView(this).apply {
-            textSize = 15f
-            gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.MIDDLE
-            setTextColor(Ui.text(dark))
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        }
-
         menuView = TextView(this).apply {
             text = "\u22ee"
             textSize = 21f
             gravity = Gravity.CENTER
             setTextColor(Ui.text(dark))
+            background = Ui.round(android.graphics.Color.TRANSPARENT, 24f, this@ReaderActivity)
+            foreground = Ui.borderlessRipple(this@ReaderActivity, dark)
             isClickable = true
+            isFocusable = true
             setOnClickListener { showMenu() }
             contentDescription = "Menu"
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         }
 
-        // Both buttons are the same width (a full tap target) so the title, which takes
-        // the space between them, sits in the exact centre of the bar.
-        val side = d(48)
-        topBar.addView(backView, LinearLayout.LayoutParams(side, MATCH_PARENT))
-        topBar.addView(titleView, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-        topBar.addView(menuView, LinearLayout.LayoutParams(side, MATCH_PARENT))
+        topBar = TopBar(this, dark, "", { finish() }, menuView)
 
         content = FrameLayout(this)
 
@@ -213,7 +134,7 @@ class ReaderActivity : Activity() {
 
         searchBar = buildSearchBar()
 
-        root.addView(topBar, LinearLayout.LayoutParams(MATCH_PARENT, d(52)))
+        root.addView(topBar, LinearLayout.LayoutParams(MATCH_PARENT, d(56)))
         root.addView(searchBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         root.addView(content, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         root.addView(bottomHost, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -224,111 +145,40 @@ class ReaderActivity : Activity() {
 
     // ---- search bar ------------------------------------------------------------
 
-    private fun buildSearchBar(): LinearLayout {
-        val bar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setBackgroundColor(Ui.surface(dark))
-            setPadding(d(12), d(2), d(6), d(2))
-            visibility = View.GONE
-        }
-
-        searchField = EditText(this).apply {
-            hint = "Search"
-            textSize = 15f
-            setSingleLine(true)
-            background = null
-            inputType = InputType.TYPE_CLASS_TEXT
-            imeOptions = EditorInfo.IME_ACTION_SEARCH
-            setTextColor(Ui.text(dark))
-            setHintTextColor(Ui.dim(dark))
-            setPadding(0, d(6), d(8), d(6))
-        }
-
-        searchCount = TextView(this).apply {
-            textSize = 12f
-            setTextColor(Ui.dim(dark))
-            setPadding(d(4), 0, d(8), 0)
-            minWidth = d(44)
-            gravity = Gravity.CENTER
-        }
-
-        val prev = searchButton("\u2039", "Previous match") { reader?.findNext(false) }
-        val next = searchButton("\u203a", "Next match") { reader?.findNext(true) }
-        val close = searchButton("\u2715", "Close search") {
-            closeSearch()
-            hideKeyboard()
-        }
-
-        bar.addView(searchField, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-        bar.addView(searchCount, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
-        bar.addView(prev, LinearLayout.LayoutParams(d(44), d(44)))
-        bar.addView(next, LinearLayout.LayoutParams(d(44), d(44)))
-        bar.addView(close, LinearLayout.LayoutParams(d(44), d(44)))
-
-        searchField.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
-            override fun afterTextChanged(s: Editable?) {
-                searchDelay.removeCallbacks(runSearch)
-                searchDelay.postDelayed(runSearch, 220)
-            }
-        })
-
-        searchField.setOnEditorActionListener { _, actionId, _ ->
-            if (actionId == EditorInfo.IME_ACTION_SEARCH) {
-                searchDelay.removeCallbacks(runSearch)
-                runSearch.run()
+    private fun buildSearchBar(): SearchBar =
+        SearchBar(
+            this,
+            dark,
+            onQuery = { q -> runSearch(q) },
+            onNext = { forward -> reader?.findNext(forward) },
+            onClose = {
+                closeSearch()
                 hideKeyboard()
-                true
-            } else {
-                false
-            }
-        }
+            },
+        )
 
-        return bar
+    private fun runSearch(query: String) {
+        val r = reader ?: return
+        if (query.trim().isEmpty()) {
+            r.clearSearch()
+            searchBar.report(0, 0)
+            return
+        }
+        r.search(query) { current, total -> searchBar.report(current, total) }
     }
-
-    private fun searchButton(glyph: String, contentDescription: String, onClick: () -> Unit): TextView =
-        TextView(this).apply {
-            text = glyph
-            textSize = 19f
-            gravity = Gravity.CENTER
-            setTextColor(Ui.text(dark))
-            isClickable = true
-            setOnClickListener { onClick() }
-            this.contentDescription = contentDescription
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
-            searchButtons.add(this)
-        }
 
     private fun openSearch() {
         val r = reader ?: return
         if (!r.searchable) return
-        searchBar.visibility = View.VISIBLE
-        searchField.requestFocus()
-        searchField.setSelection(searchField.text.length)
-        // The bar was GONE a moment ago; post so the IME can attach to a laid-out view.
-        searchField.post {
-            val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showSoftInput(searchField, InputMethodManager.SHOW_IMPLICIT)
-        }
+        searchBar.open()
     }
 
     private fun closeSearch() {
-        searchDelay.removeCallbacks(runSearch)
-        searchQuery = ""
-        searchBar.visibility = View.GONE
-        searchField.setText("")
-        searchCount.text = ""
+        searchBar.close()
         reader?.clearSearch()
     }
 
-    private fun hideKeyboard() {
-        val imm = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
-        imm.hideSoftInputFromWindow(searchField.windowToken, 0)
-        searchField.clearFocus()
-    }
+    private fun hideKeyboard() = searchBar.hideKeyboard()
 
     // ---- opening ---------------------------------------------------------------
 
@@ -337,15 +187,16 @@ class ReaderActivity : Activity() {
         titleView.text = "Opening\u2026"
         io.execute {
             val outcome = try {
-                Result.success(prepare(uri))
+                Result.success(DocumentOpener(this).open(uri, nameHint))
             } catch (t: Throwable) {
-                Result.failure<Prepared>(t)
+                Log.w(TAG, "Could not open $uri", t)
+                Result.failure<Opened>(t)
             }
             runOnUiThread {
                 // Leaving the screen (or opening another file) while the copy/parse is
                 // still running must not build a reader that nobody can close.
                 if (destroyed || gen != generation) {
-                    outcome.getOrNull()?.release()
+                    outcome.getOrNull()?.prepared?.release()
                     return@runOnUiThread
                 }
                 outcome.fold({ show(it) }, { fail(it) })
@@ -353,131 +204,28 @@ class ReaderActivity : Activity() {
         }
     }
 
-    private fun prepare(uri: Uri): Prepared {
-        val hinted = nameHint
-        val name = if (!hinted.isNullOrBlank()) hinted else Docs.displayName(this, uri)
-        docName = name
+    private fun show(opened: Opened) {
+        docName = opened.name
+        docFormat = opened.format
+        docSize = opened.size
+        docPath = opened.path
+        val prepared = opened.prepared
 
-        // Only the formats Leaf renders are copied at all. Checking the name first means
-        // picking a video or an archive costs nothing.
-        if (!Sniff.supportedName(name)) {
-            docPath = ""
-            // File info still gets a size; asking the provider is one cheap call and
-            // nothing is copied.
-            docSize = try {
-                contentResolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
-            } catch (_: Exception) {
-                0L
-            }
-            docFormat = Fmt.UNKNOWN
-            return unsupported(name, wrongContents = false)
-        }
-
-        val file = Docs.materialize(this, uri, name)
-        docPath = file.absolutePath
-        docSize = file.length()
-
-        // The name decides Markdown and code-font handling, and the bytes decide the
-        // rest; a file whose name lost its extension is still recognised if its bytes
-        // say PDF, ZIP or text.
-        val fmt = Sniff.detect(file, name)
-        docFormat = fmt
-        // A .txt that is really an EPUB, or a .pdf that is really a ZIP, is reported
-        // instead of being handed to a renderer the user did not ask for.
-        if (!Sniff.renderable(fmt)) return unsupported(name, wrongContents = true)
-        if (file.length() > 0) Docs.remember(this, uri, name)
-
-        return when (fmt) {
-            Fmt.PDF -> Prepared.Pager(PdfSource(file))
-
-            // Word and OpenDocument text get a white page with pictures, tables and the
-            // paragraph layout the file asks for.
-            Fmt.DOCX -> {
-                val media = File(cacheDir, "docx/" + Docs.shortHash(file.absolutePath))
-                Prepared.Web(
-                    ZipFile(file).use { z -> parts(name, Docx.html(z, media, DOC_CHARS)) },
-                    "file://" + media.absolutePath + "/",
-                    PageKind.DOC,
-                )
-            }
-
-            Fmt.ODT -> {
-                val media = File(cacheDir, "odt/" + Docs.shortHash(file.absolutePath))
-                Prepared.Web(
-                    ZipFile(file).use { z -> parts(name, Odt.html(z, media, DOC_CHARS)) },
-                    "file://" + media.absolutePath + "/",
-                    PageKind.DOC,
-                )
-            }
-
-            Fmt.XLSX -> Prepared.Web(
-                ZipFile(file).use { Ooxml.xlsx(it) }, null
-            )
-
-            // Slides are drawn as white canvases with position, pictures and text kept,
-            // so a deck looks like the deck instead of a list of sentences.
-            Fmt.PPTX -> {
-                val media = File(cacheDir, "slides/" + Docs.shortHash(file.absolutePath))
-                Prepared.Web(
-                    ZipFile(file).use { Pptx.load(it, media) },
-                    "file://" + media.absolutePath + "/",
-                    PageKind.DECK,
-                )
-            }
-
-            Fmt.MARKDOWN -> {
-                val (text, cut) = readText(file)
-                Prepared.Web(listOf(Chapter(name, Markdown.toHtml(text) + truncated(cut))), null)
-            }
-
-            Fmt.RTF -> {
-                val (text, cut) = readText(file)
-                Prepared.Plain(Rtf.toText(text) + truncated(cut), false)
-            }
-
-            Fmt.TEXT -> {
-                val (text, cut) = readText(file)
-                if (text.isBlank()) Prepared.Plain("This file is empty.", false)
-                else Prepared.Plain(text + truncated(cut), looksLikeCode(name))
-            }
-
-            // Kept exhaustive without offering EPUB, MOBI, comic or archive rendering.
-            else -> unsupported(name, wrongContents = true)
-        }
-    }
-
-    /**
-     * What the reader shows for a file outside the supported set. [wrongContents] means
-     * the extension was fine but the bytes were not, which usually means a renamed or
-     * damaged file.
-     */
-    private fun unsupported(name: String, wrongContents: Boolean): Prepared.Plain {
-        val ext = Sniff.extension(name)
-        val what = if (ext.isEmpty()) "This file" else "This .$ext file"
-        val message = if (wrongContents) {
-            "$what does not contain a document Leaf can read.\n\n" +
-                "It may be damaged, or renamed from another format."
-        } else {
-            "$what is not a format Leaf opens.\n\n" +
-                "Leaf reads PDF (.pdf), DOCX (.docx), TXT (.txt), XLSX (.xlsx), " +
-                "PPTX (.pptx), ODT (.odt), RTF (.rtf), Markdown (.md) and CSV (.csv)."
-        }
-        return Prepared.Plain(message, false)
-    }
-
-    private fun show(prepared: Prepared) {
         val r: Reader = when (prepared) {
             is Prepared.Pager -> PagerReader(this, prepared.source, dark)
             is Prepared.Web -> HtmlReader(
                 this, prepared.chapters, prepared.base, dark, fontPx, prepared.kind
             )
-            is Prepared.Plain -> TextReader(this, Chunker.split(prepared.text), dark, fontPx, prepared.mono)
+            is Prepared.Plain -> TextReader(
+                this, Chunker.split(prepared.text), dark, fontPx, prepared.mono
+            )
         }
 
         // A new document starts with a clean search state, and resumes where it left off.
         if (docPath.isNotEmpty()) r.positionKey = "leaf/" + Docs.shortHash(docPath)
         val key = r.positionKey
         val saved = key?.let { Prefs.position(this, it) } ?: -1
+        val offset = if (saved >= 0) key?.let { Prefs.positionOffset(this, it) } ?: 0 else 0
 
         releaseReader()
         reader = r
@@ -494,11 +242,11 @@ class ReaderActivity : Activity() {
             )
         }
 
-        if (key != null) r.restorePosition(if (saved >= 0) saved else r.position())
+        if (key != null) r.restorePosition(if (saved >= 0) saved else r.position(), offset)
 
         titleView.text = docName
         // A new document starts with a clean search state.
-        if (::searchBar.isInitialized && searchBar.visibility == View.VISIBLE) {
+        if (::searchBar.isInitialized && searchBar.isOpen) {
             closeSearch()
             hideKeyboard()
         }
@@ -512,26 +260,21 @@ class ReaderActivity : Activity() {
         content.removeAllViews()
         bottomHost.removeAllViews()
         val old = reader
-        val key = old?.positionKey
-        val pos = old?.position() ?: 0
+        savePositionNow()
         reader = null
         old?.close()
-        // Remember where the reader was, so the next open resumes here.
-        if (key != null) Prefs.savePosition(this, key, pos)
+    }
+
+    /** Remember where the reader was, so the next open resumes here. */
+    private fun savePositionNow() {
+        val old = reader ?: return
+        val key = old.positionKey ?: return
+        Prefs.savePosition(this, key, old.position())
+        Prefs.savePositionOffset(this, key, old.positionOffset())
     }
 
     private fun fail(t: Throwable) {
-        val raw = t.message ?: t.javaClass.simpleName
-        val message = when {
-            raw.contains("cannot be opened", ignoreCase = true) ->
-                "Leaf could not read this file.\n\nThere is no stored copy left, and the " +
-                    "app that owns the file can no longer open it. The file may have been " +
-                    "moved or deleted, or Android may have cleared Leaf's cache of it.\n\n" +
-                    "Pick the file again from the home screen."
-            raw.contains("DRM", ignoreCase = true) -> raw
-            raw.contains("HUFF", ignoreCase = true) -> raw
-            else -> raw
-        }
+        val message = friendlyError(t)
         titleView.text = docName.ifEmpty { "Could not open" }
         releaseReader()
         content.addView(
@@ -543,6 +286,34 @@ class ReaderActivity : Activity() {
             },
             FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)
         )
+    }
+
+    /** User-facing wording for the failures the open path can actually produce. */
+    private fun friendlyError(t: Throwable): String {
+        if (t is OutOfMemoryError) {
+            return "This document is too large for the memory available on this phone. " +
+                "Try a smaller file, or close other apps and open it again."
+        }
+        val raw = t.message.orEmpty()
+        val lower = raw.lowercase()
+        return when {
+            lower.contains("too large") ->
+                "This file is larger than Leaf can open. The limit is 512 MB."
+            lower.contains("cannot be opened") ->
+                "There is no stored copy left, and the app that owns the file can no " +
+                    "longer open it. The file may have been moved or deleted, or Android " +
+                    "may have cleared Leaf's cache of it.\n\nPick the file again from the " +
+                    "home screen."
+            lower.contains("password") ->
+                "This PDF is password-protected. Leaf cannot open encrypted PDFs."
+            lower.contains("drm") ->
+                "This document is protected by DRM, so Leaf cannot read it."
+            lower.contains("huff") || lower.contains("damaged") ->
+                "This file is damaged or uses a compression Leaf cannot read."
+            else ->
+                "The document could not be read. It may be damaged, or use a feature " +
+                    "Leaf does not support. Pick the file again, or try another copy."
+        }
     }
 
     // ---- menu ------------------------------------------------------------------
@@ -600,25 +371,18 @@ class ReaderActivity : Activity() {
     private fun applyTheme() {
         Ui.systemBars(this, dark)
         root.setBackgroundColor(Ui.bg(dark))
-        topBar.setBackgroundColor(Ui.surface(dark))
+        topBar.setDark(dark)
         val fg = Ui.text(dark)
-        backView.setTextColor(fg)
         menuView.setTextColor(fg)
-        titleView.setTextColor(fg)
         if (::searchBar.isInitialized) {
-            searchBar.setBackgroundColor(Ui.surface(dark))
-            searchField.setTextColor(fg)
-            searchField.setHintTextColor(Ui.dim(dark))
-            searchCount.setTextColor(Ui.dim(dark))
-            for (b in searchButtons) b.setTextColor(fg)
+            searchBar.setDark(dark)
         }
         reader?.themeChanged(dark)
     }
 
     private fun showContents() {
         val titles = reader?.contents() ?: return
-        val dlg = Ui.dialogContext(this, dark)
-        AlertDialog.Builder(dlg, Ui.dialogTheme(dark))
+        Ui.dialogBuilder(this, dark)
             .setTitle("Contents")
             .setItems(titles.toTypedArray()) { _, which -> reader?.goToContents(which) }
             .setNegativeButton("Close", null)
@@ -654,8 +418,7 @@ class ReaderActivity : Activity() {
             append("Pages: ").append(reader?.pageCount?.takeIf { it > 0 } ?: "\u2014").append('\n')
             if (docPath.isNotEmpty()) append("Cached copy: ").append(docPath)
         }
-        val dlg = Ui.dialogContext(this, dark)
-        AlertDialog.Builder(dlg, Ui.dialogTheme(dark))
+        Ui.dialogBuilder(this, dark)
             .setTitle("File info")
             .setMessage(message)
             .setPositiveButton("OK", null)
@@ -663,44 +426,6 @@ class ReaderActivity : Activity() {
     }
 
     // ---- helpers ---------------------------------------------------------------
-
-    /**
-     * Word and OpenDocument files are cut into screen-sized parts by the parser. Name
-     * them so Contents lists "Part 2 of 17" instead of seventeen copies of the file name.
-     */
-    private fun parts(name: String, bodies: List<String>): List<Chapter> =
-        if (bodies.size <= 1) bodies.map { Chapter(name, it) }
-        else bodies.mapIndexed { i, body -> Chapter("Part ${i + 1} of ${bodies.size}", body) }
-
-    private fun readText(file: File, cap: Int = 12 * 1024 * 1024): Pair<String, Boolean> {
-        val take = minOf(file.length(), cap.toLong()).toInt()
-        val bytes = ByteArray(take)
-        var off = 0
-        try {
-            file.inputStream().use { ins ->
-                while (off < take) {
-                    val n = ins.read(bytes, off, take - off)
-                    if (n < 0) break
-                    off += n
-                }
-            }
-        } catch (_: Throwable) {
-        }
-        val slice = if (off == bytes.size) bytes else bytes.copyOf(off)
-        return TextCodec.decode(slice) to (file.length() > cap)
-    }
-
-    private fun truncated(cut: Boolean): String =
-        if (cut) "\n\n[Leaf shows the first 12 MB of this file.]" else ""
-
-    private fun looksLikeCode(name: String): Boolean {
-        val ext = name.substringAfterLast('.', "").lowercase()
-        return ext in setOf(
-            "json", "xml", "yml", "yaml", "toml", "ini", "cfg", "conf", "csv", "tsv",
-            "log", "kt", "java", "py", "js", "ts", "tsx", "jsx", "c", "h", "cpp", "hpp",
-            "rs", "go", "rb", "sh", "bash", "css", "scss", "sql", "gradle", "properties"
-        )
-    }
 
     private fun humanSize(bytes: Long): String = when {
         bytes < 1024 -> "$bytes B"
@@ -731,6 +456,13 @@ class ReaderActivity : Activity() {
         val uri = intent?.data ?: return
         releaseReader()
         open(uri)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        // Process death can skip onDestroy; save the exact position whenever the reader
+        // leaves the foreground.
+        savePositionNow()
     }
 
     override fun onDestroy() {
@@ -768,22 +500,6 @@ class ReaderActivity : Activity() {
         const val EXTRA_NAME = "io.herbert.leaf.EXTRA_NAME"
 
         private const val REQ_SETTINGS = 1002
+        private const val TAG = "LeafReader"
     }
-}
-
-private sealed class Prepared {
-    class Pager(val source: PageSource) : Prepared() {
-        override fun release() = source.close()
-    }
-
-    class Web(
-        val chapters: List<Chapter>,
-        val base: String?,
-        val kind: PageKind = PageKind.TEXT,
-    ) : Prepared()
-
-    class Plain(val text: String, val mono: Boolean) : Prepared()
-
-    /** Frees anything that must be closed when the result is thrown away. */
-    open fun release() {}
 }

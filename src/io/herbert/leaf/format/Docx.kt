@@ -21,6 +21,9 @@ object Docx {
     private const val EMU_PER_PX = 9525.0
     private const val TWIPS_PER_PT = 20.0
 
+    /** Largest single paragraph Leaf will build before flagging the file as partial. */
+    private const val MAX_PARA = 2 * 1024 * 1024
+
     /** Word's highlight names that differ from the CSS keyword of the same name. */
     private val HIGHLIGHTS = mapOf(
         "lightGray" to "#D9D9D9",
@@ -40,10 +43,14 @@ object Docx {
         val links = Parts.rels(z, "word/_rels/document.xml.rels")
         val numbering = Numbering(z)
         mediaDir.mkdirs()
+        val mediaBudget = MediaBudget()
 
         val out = StringBuilder()
         val para = StringBuilder()
         val runText = StringBuilder()
+        // A single malformed paragraph could otherwise grow without bound between two
+        // </w:p> tags, outside the document-level output cap.
+        var paraOverflow = false
 
         // ---- paragraph state ----
         var styleName: String? = null
@@ -78,6 +85,12 @@ object Docx {
         // ---- cell state ----
         var inTcPr = false
 
+        // ---- hyperlink state ----
+        // Inline hyperlinks wrap the runs they contain; a malformed file that never
+        // closes one must still leave a balanced paragraph behind.
+        var openLinks = 0
+        val linkStack = ArrayList<Boolean>()
+
         // ---- drawing state ----
         var imgCx = 0
 
@@ -101,6 +114,11 @@ object Docx {
 
         fun flushRun() {
             if (runText.isEmpty()) return
+            if (para.length >= MAX_PARA) {
+                runText.setLength(0)
+                paraOverflow = true
+                return
+            }
             var html = Html.spaced(runText.toString())
             runText.setLength(0)
             if (vertAlign == "superscript") html = "<sup>$html</sup>"
@@ -110,8 +128,8 @@ object Docx {
             if (color != null) css.append("color:#").append(color).append(';')
             if (sizeHalf > 0) css.append("font-size:").append(num(sizeHalf / 2.0)).append("pt;")
             if (highlight != null) {
-                val v = HIGHLIGHTS[highlight] ?: highlight
-                if (!v.equals("none", true)) css.append("background:").append(v).append(';')
+                val v = Html.cssColor(HIGHLIGHTS[highlight] ?: highlight)
+                if (v != null && !v.equals("none", true)) css.append("background:").append(v).append(';')
             }
             // Run-level shading is a background on the text, not on the table cell.
             if (runShade != null) css.append("background:#").append(runShade).append(';')
@@ -128,7 +146,7 @@ object Docx {
             if (id == null) return
             val rel = links[id] ?: return
             val path = Parts.resolve("word", rel.target) ?: return
-            val name = Parts.extract(z, path, mediaDir) ?: return
+            val name = Parts.extract(z, path, mediaDir, mediaBudget) ?: return
             flushRun()
             para.append("<img class=\"docimg\" src=\"").append(name).append("\" alt=\"\"")
             if (imgCx > 0) {
@@ -138,8 +156,26 @@ object Docx {
             imgCx = 0
         }
 
+        /** An external target Leaf is willing to hand to the browser. */
+        fun externalHref(id: String?): String? {
+            val target = id?.let { links[it]?.target } ?: return null
+            val lower = target.lowercase()
+            return if (lower.startsWith("http://") || lower.startsWith("https://") ||
+                lower.startsWith("mailto:")
+            ) {
+                Html.esc(target)
+            } else {
+                null
+            }
+        }
+
         fun flushPara() {
             flushRun()
+            while (openLinks > 0) {
+                para.append("</a>")
+                openLinks--
+            }
+            linkStack.clear()
             val body = para.toString().trim()
             para.setLength(0)
             if (body.isEmpty()) {
@@ -164,7 +200,7 @@ object Docx {
                 out.append("<div class=\"li\" style=\"margin-left:")
                     .append(num(step / TWIPS_PER_PT)).append("pt")
                 if (paraFill != null) out.append(";background:#").append(paraFill)
-                out.append("\"><span class=\"mk\">").append(marker)
+                out.append("\"><span class=\"mk\">").append(Html.esc(marker))
                     .append("</span><span class=\"lt\">").append(body).append("</span></div>")
             } else {
                 val tag = tagFor(styleName, outline)
@@ -177,15 +213,24 @@ object Docx {
 
         var pageBg: String? = null
         var partial = false
+        // A damaged or hostile document must not grow the builder without limit. The cap
+        // scales with the reader's chapter size but stays under 8 MB, so a whole book is
+        // still chunked (and released) section by section.
+        val outputCap = if (maxChars == Int.MAX_VALUE) 8 * 1024 * 1024
+        else maxOf(8 * 1024 * 1024, maxChars * 8)
 
         try {
             z.getInputStream(entry).use { ins ->
                 val xp = Xmls.parser(ins)
                 var ev = xp.eventType
                 while (ev != XmlPullParser.END_DOCUMENT) {
+                    if (out.length > outputCap) {
+                        partial = true
+                        break
+                    }
                     when (ev) {
                         XmlPullParser.START_TAG -> when (Xmls.local(xp)) {
-                            "background" -> pageBg = Xmls.attr(xp, "color")?.takeIf { it.length == 6 }
+                            "background" -> pageBg = Html.hexColor(Xmls.attr(xp, "color"))
 
                             // ---- paragraphs ----
                             "p" -> {
@@ -197,7 +242,7 @@ object Docx {
                             "pPr" -> inPPr = true
                             "pStyle" -> if (inPPr) styleName = Xmls.attr(xp, "val")
                             "outlineLvl" -> if (inPPr) outline = Xmls.attr(xp, "val")?.toIntOrNull() ?: -1
-                            "jc" -> if (inPPr) align = cssAlign(Xmls.attr(xp, "val"))
+                            "jc" -> if (inPPr) align = Html.cssAlign(Xmls.attr(xp, "val"))
                             "ind" -> if (inPPr) {
                                 indentLeft = Xmls.attr(xp, "left")?.toIntOrNull() ?: 0
                                 indentRight = Xmls.attr(xp, "right")?.toIntOrNull() ?: 0
@@ -213,8 +258,8 @@ object Docx {
                                 }
                             }
                             "shd" -> {
-                                val fill = Xmls.attr(xp, "fill")
-                                if (fill != null && fill.length == 6 && !fill.equals("auto", true)) {
+                                val fill = Html.hexColor(Xmls.attr(xp, "fill"))
+                                if (fill != null) {
                                     when {
                                         inPPr -> paraFill = fill
                                         inRPr -> runShade = fill
@@ -229,6 +274,15 @@ object Docx {
                             "numId" -> if (inNumPr) numId = Xmls.attr(xp, "val")
 
                             // ---- runs ----
+                            "hyperlink" -> {
+                                val href = externalHref(Xmls.attr(xp, "id"))
+                                linkStack.add(href != null)
+                                if (href != null) {
+                                    flushRun()
+                                    para.append("<a href=\"").append(href).append("\">")
+                                    openLinks++
+                                }
+                            }
                             "r" -> {
                                 inR = true
                                 resetRun()
@@ -242,14 +296,20 @@ object Docx {
                             }
                             "strike", "dstrike" -> if (inRPr) strike = Xmls.isOn(xp)
                             "color" -> if (inRPr) {
-                                val v = Xmls.attr(xp, "val")
-                                color = if (v != null && v.length == 6 && !v.equals("auto", true)) v else null
+                                color = Html.hexColor(Xmls.attr(xp, "val"))
                             }
                             "sz" -> if (inRPr) sizeHalf = Xmls.attr(xp, "val")?.toIntOrNull() ?: 0
                             "highlight" -> if (inRPr) highlight = Xmls.attr(xp, "val")
                             "vertAlign" -> if (inRPr) vertAlign = Xmls.attr(xp, "val")
                             "caps" -> if (inRPr) caps = Xmls.isOn(xp)
-                            "t" -> if (inR) runText.append(Xmls.text(xp))
+                            "t" -> if (inR) {
+                                val text = Xmls.text(xp)
+                                if (runText.length < MAX_PARA) {
+                                    runText.append(text, 0, minOf(text.length, MAX_PARA - runText.length))
+                                } else {
+                                    paraOverflow = true
+                                }
+                            }
                             "tab" -> if (inR) {
                                 flushRun()
                                 para.append("<span class=\"tab\"></span>")
@@ -305,6 +365,15 @@ object Docx {
                         XmlPullParser.END_TAG -> when (Xmls.local(xp)) {
                             "p" -> flushPara()
                             "pPr" -> inPPr = false
+                            "hyperlink" -> {
+                                val opened = if (linkStack.isEmpty()) false
+                                else linkStack.removeAt(linkStack.size - 1)
+                                if (opened) {
+                                    flushRun()
+                                    para.append("</a>")
+                                    if (openLinks > 0) openLinks--
+                                }
+                            }
                             "numPr" -> inNumPr = false
                             "r" -> {
                                 inR = false
@@ -336,6 +405,7 @@ object Docx {
         } catch (_: Throwable) {
             partial = true
         }
+        if (paraOverflow) partial = true
         flushPara()
 
         var body = out.toString()
@@ -423,15 +493,6 @@ object Docx {
     )
 
     // ---- helpers ----------------------------------------------------------------
-
-    /** Word uses "both" for justified text; everything else is already a CSS keyword. */
-    private fun cssAlign(v: String?): String? = when (v) {
-        null -> null
-        "both" -> "justify"
-        "start" -> "left"
-        "end" -> "right"
-        else -> v
-    }
 
     private fun tagFor(style: String?, outline: Int): String {
         if (outline in 0..3) return "h" + (outline + 1)

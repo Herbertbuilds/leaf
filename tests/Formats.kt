@@ -3,7 +3,9 @@ import io.herbert.leaf.Sniff
 import io.herbert.leaf.core.Html
 import io.herbert.leaf.format.Odt
 import io.herbert.leaf.format.Docx
+import io.herbert.leaf.format.MediaBudget
 import io.herbert.leaf.format.Ooxml
+import io.herbert.leaf.format.Parts
 import io.herbert.leaf.format.Pptx
 import java.io.File
 import java.util.zip.ZipEntry
@@ -65,6 +67,12 @@ fun main() {
                          <a:graphic xmlns:a="a"><a:graphicData>
                            <pic:pic xmlns:pic="pic"><pic:blipFill><a:blip r:embed="rId1" xmlns:r="r"/></pic:blipFill></pic:pic>
                          </a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+                     <w:p><w:r><w:drawing><wp:inline xmlns:wp="wp">
+                         <wp:extent cx="952500" cy="476250"/>
+                         <a:graphic xmlns:a="a"><a:graphicData>
+                           <pic:pic xmlns:pic="pic"><pic:blipFill><a:blip r:embed="rId2" xmlns:r="r"/></pic:blipFill></pic:pic>
+                         </a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>
+                     <w:p><w:hyperlink r:id="rId3" xmlns:r="r"><w:r><w:t>Example</w:t></w:r></w:hyperlink></w:p>
                      <w:tbl>
                        <w:tr>
                          <w:tc><w:tcPr><w:shd w:val="clear" w:fill="D9D9D9"/></w:tcPr>
@@ -78,7 +86,11 @@ fun main() {
             "word/_rels/document.xml.rels" to
                 """<Relationships><Relationship Id="rId1"
                    Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
-                   Target="media/logo.png"/></Relationships>""",
+                   Target="media/logo.png"/><Relationship Id="rId2"
+                   Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image"
+                   Target="media/evil.html"/><Relationship Id="rId3"
+                   Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink"
+                   Target="https://example.com" TargetMode="External"/></Relationships>""",
             "word/numbering.xml" to
                 """<w:numbering xmlns:w="w">
                    <w:abstractNum w:abstractNumId="0">
@@ -87,7 +99,10 @@ fun main() {
                    <w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num>
                  </w:numbering>""",
         ),
-        listOf("word/media/logo.png" to byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 7, 8)),
+        listOf(
+            "word/media/logo.png" to byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 7, 8),
+            "word/media/evil.html" to "<script>alert(1)</script>".toByteArray(),
+        ),
     )
     check("sniff docx", Sniff.detect(docx, "sample.docx") == Fmt.DOCX)
     ZipFile(docx).use { z ->
@@ -102,6 +117,9 @@ fun main() {
         check("italic colour size", html.contains("color:#C00000") && html.contains("font-size:14.0pt") && html.contains("<i>"))
         check("numbered list item", html.contains("""<span class="mk">1.</span>"""))
         check("picture extracted", File(docxMedia, "word_media_logo.png").isFile)
+        check("non-image media not extracted", !File(docxMedia, "word_media_evil.html").exists())
+        check("non-image media not referenced", !html.contains("evil.html"))
+        check("hyperlink kept", html.contains("""<a href="https://example.com">Example</a>"""))
         check("picture with real width", html.contains("""<img class="docimg" src="word_media_logo.png" alt="" style="width:100.0px">"""))
         check("table streamed", html.contains("<table class=\"doc\"><tr><td"))
         check("cell shading", html.contains("style=\"background:#D9D9D9\""))
@@ -242,7 +260,7 @@ fun main() {
                        <p:txBody><a:bodyPr/><a:p><a:pPr algn="ctr"/>
                          <a:r><a:rPr sz="4000" b="1"/><a:t>Big title</a:t></a:r></a:p></p:txBody>
                      </p:sp>
-                     <p:sp><p:nvSpPr><p:cNvPr id="4" name="Box"/><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
+                     <p:sp><p:nvSpPr><p:cNvPr id="4" name="Box"><a:hlinkClick r:id="rId3"/></p:cNvPr><p:cNvSpPr/><p:nvPr/></p:nvSpPr>
                        <p:spPr><a:xfrm><a:off x="1219200" y="685800"/><a:ext cx="2438400" cy="685800"/></a:xfrm>
                          <a:solidFill><a:srgbClr val="EEEEEE"/></a:solidFill></p:spPr>
                        <p:txBody><a:bodyPr/><a:p><a:r><a:rPr sz="1800"/><a:t>Body copy</a:t></a:r></a:p></p:txBody>
@@ -259,6 +277,7 @@ fun main() {
                 """<Relationships xmlns="r">
                    <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout" Target="../slideLayouts/slideLayout1.xml"/>
                    <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="../media/pic1.png"/>
+                   <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="https://example.org" TargetMode="External"/>
                    </Relationships>""",
             "ppt/slideLayouts/slideLayout1.xml" to
                 """<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
@@ -292,6 +311,7 @@ fun main() {
         check("centred paragraph", slide.contains("text-align:center"))
         check("group scale applied", slide.contains("""left:1.64%;top:2.92%;width:1.64%;height:2.92%"""))
         check("shape fill kept", slide.contains("background:#EEEEEE"))
+        check("slide hyperlink kept", slide.contains("""<a href="https://example.org">"""))
 
         val page = Html.page(slide, true, 17, true, "deck")
         check("deck page class", page.contains("<body class=\"deck\">"))
@@ -359,6 +379,40 @@ fun main() {
             html.contains("<td><p>B</p></td></tr></table>"))
     }
 
+    // Styles are copied into the reader's <style> block, so a malicious value must never
+    // be able to close the rule and inject markup.
+    val hostileOdt = File(tmp, "hostile.odt")
+    zipTo(
+        hostileOdt,
+        listOf(
+            "mimetype" to "application/vnd.oasis.opendocument.text",
+            "content.xml" to
+                """<?xml version="1.0"?><office:document-content xmlns:office="o" xmlns:text="t"
+                   xmlns:style="s" xmlns:fo="f" xmlns:svg="v" xmlns:draw="d" xmlns:xlink="x">
+                   <office:automatic-styles>
+                     <style:style style:name="Evil" style:family="paragraph">
+                       <style:paragraph-properties fo:text-align="left;}body{display:none"
+                         fo:margin-left="1in;}body{display:none"
+                         fo:background-color="red;}body{display:none"/>
+                     </style:style>
+                     <style:style style:name="EvilText" style:family="text">
+                       <style:text-properties fo:color="red;}body{display:none"
+                         fo:font-size="9pt;}&lt;/style&gt;&lt;img src=x&gt;"/>
+                     </style:style>
+                   </office:automatic-styles>
+                   <office:body><office:text>
+                     <text:p text:style-name="Evil">Safe
+                       <text:span text:style-name="EvilText">text</text:span></text:p>
+                   </office:text></office:body></office:document-content>""",
+        ),
+    )
+    ZipFile(hostileOdt).use { z ->
+        val html = Odt.html(z, File(tmp, "hostile-media")).first()
+        check("hostile css colour dropped", !html.contains("display:none"))
+        check("hostile css cannot close the rule", !html.contains("</style><img"))
+        check("hostile css text still readable", html.contains("Safe") && html.contains("text"))
+    }
+
     // ---- plain text ----------------------------------------------------------
     println("text")
     val txt = File(tmp, "notes.md")
@@ -372,7 +426,7 @@ fun main() {
     check("sniff rtf", Sniff.detect(rtf, "old.rtf") == Fmt.RTF)
     val csv = File(tmp, "data.csv")
     csv.writeText("name,count\nada,7\n")
-    check("sniff csv", Sniff.detect(csv, "data.csv") == Fmt.TEXT)
+    check("sniff csv", Sniff.detect(csv, "data.csv") == Fmt.CSV)
     val utf16 = File(tmp, "utf16.txt")
     utf16.writeBytes(
         byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + "hello".toByteArray(Charsets.UTF_16LE)
@@ -396,6 +450,28 @@ fun main() {
         check("text style not dated", f("45000", 99) == "45000")
     }
 
+    // ---- media budget -------------------------------------------------------
+    println("media budget")
+    val budgetZip = File(tmp, "budget.docx")
+    zipTo(
+        budgetZip,
+        listOf("word/document.xml" to "<w:document/>"),
+        listOf(
+            "word/media/big.png" to ByteArray(40) { 1 },
+            "word/media/small.png" to ByteArray(8) { 2 },
+        ),
+    )
+    ZipFile(budgetZip).use { z ->
+        val dir = File(tmp, "budget-media")
+        val tight = MediaBudget(maxFiles = 4, maxFileBytes = 10, maxTotalBytes = 100)
+        check("oversized media rejected", Parts.extract(z, "word/media/big.png", dir, tight) == null)
+        check("oversized media not written", !File(dir, "word_media_big.png").exists())
+        val roomy = MediaBudget(maxFiles = 1, maxFileBytes = 100, maxTotalBytes = 100)
+        check("normal media extracted", Parts.extract(z, "word/media/small.png", dir, roomy) ==
+            "word_media_small.png")
+        check("file-count budget enforced", Parts.extract(z, "word/media/small.png", dir, roomy) == null)
+    }
+
     // ---- supported format policy ---------------------------------------------
     println("supported formats")
     for (name in listOf("a.pdf", "a.DOCX", "a.txt", "a.xlsx", "a.pptx", "a.odt", "a.rtf", "a.md", "a.csv")) {
@@ -411,6 +487,7 @@ fun main() {
     check("cbz is not renderable", !Sniff.renderable(Fmt.CBZ))
     check("text is renderable", Sniff.renderable(Fmt.TEXT))
     check("markdown is renderable", Sniff.renderable(Fmt.MARKDOWN))
+    check("csv is renderable", Sniff.renderable(Fmt.CSV))
 
     tmp.deleteRecursively()
 

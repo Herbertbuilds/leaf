@@ -1,10 +1,8 @@
 package io.herbert.leaf.format
 
 import android.util.Xml
-import io.herbert.leaf.core.TextCodec
 import org.xmlpull.v1.XmlPullParser
 import java.io.InputStream
-import java.util.zip.ZipFile
 
 /** One rendered section: a book chapter, a spreadsheet sheet, a slide. */
 data class Chapter(val title: String, val body: String)
@@ -32,12 +30,31 @@ object Xmls {
         return !(v == "0" || v.equals("false", true) || v.equals("off", true))
     }
 
-    fun textOf(z: ZipFile, path: String): String? {
-        val e = z.getEntry(path) ?: return null
-        return z.getInputStream(e).use { TextCodec.decode(it.readBytes()) }
+    /**
+     * Text inside the current element, bounded. `nextText()` returns an arbitrarily large
+     * string from a huge `<w:t>` or `<v>`; a damaged package should not be able to make
+     * the reader allocate it all at once.
+     */
+    fun text(xp: XmlPullParser, max: Int = 1 shl 20): String {
+        val sb = StringBuilder()
+        var depth = 0
+        while (true) {
+            when (xp.next()) {
+                XmlPullParser.START_TAG -> depth++
+                XmlPullParser.END_TAG -> {
+                    if (depth == 0) break
+                    depth--
+                }
+                XmlPullParser.TEXT, XmlPullParser.CDSECT, XmlPullParser.ENTITY_REF -> {
+                    val raw = xp.text ?: continue
+                    val room = max - sb.length
+                    if (room > 0) sb.append(raw, 0, minOf(raw.length, room))
+                }
+                XmlPullParser.END_DOCUMENT -> throw IllegalStateException("truncated XML")
+            }
+        }
+        return sb.toString()
     }
-
-    fun text(xp: XmlPullParser): String = xp.nextText()
 
     /**
      * Shown at the end of a document a parser could only read part of. Without it a

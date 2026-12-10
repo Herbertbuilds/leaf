@@ -59,6 +59,9 @@ object Docs {
         val sameSize = knownSize <= 0 || target.length() == knownSize
         val sameAge = stamp <= 0 || Math.abs(target.lastModified() - stamp) < 2_000
         if (target.isFile && target.length() > 0 && sameSize && sameAge) return target
+        // Refuse the copy at the door when the provider already says it is enormous. A
+        // usable cached copy above wins, so an existing recent file keeps opening.
+        if (knownSize > MAX_COPY_BYTES) throw IOException("this file is too large")
 
         val tmp = File(dir, "$key.part")
         val input = try {
@@ -75,10 +78,26 @@ object Docs {
             throw IOException("this file cannot be opened")
         }
         try {
-            input.use { ins -> tmp.outputStream().use { outs -> ins.copyTo(outs, 128 * 1024) } }
+            input.use { ins ->
+                tmp.outputStream().use { outs ->
+                    val buf = ByteArray(128 * 1024)
+                    var copied = 0L
+                    while (true) {
+                        val n = ins.read(buf)
+                        if (n < 0) break
+                        copied += n
+                        // A provider can lie about the size (or not report one at all);
+                        // stop at the cap rather than filling the cache.
+                        if (copied > MAX_COPY_BYTES) throw IOException("this file is too large")
+                        outs.write(buf, 0, n)
+                    }
+                }
+            }
         } catch (t: Throwable) {
             tmp.delete()
             // A copy that fails halfway may be a revoked grant too; the old copy wins.
+            // A file that is simply too large keeps its error.
+            if (t.message == "this file is too large") throw IOException("this file is too large", t)
             cachedCopyFor(ctx, uri)?.let { return it }
             throw IOException("this file cannot be opened", t)
         }
@@ -177,6 +196,16 @@ object Docs {
     }
 
     fun forget(ctx: Context, uri: String) {
+        try {
+            val parsed = Uri.parse(uri)
+            if (parsed.scheme == "content") {
+                ctx.contentResolver.releasePersistableUriPermission(
+                    parsed, Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+        } catch (_: Exception) {
+            // Not persistable, or the grant is already gone.
+        }
         save(ctx, recents(ctx).filterNot { it.uri == uri })
     }
 
@@ -243,7 +272,12 @@ object Docs {
         Prefs.prunePositions(ctx, keep)
     }
 
-    private val CACHE_DIRS = arrayOf("docs", "epub", "docx", "odt", "slides")
+    // "epub" is a legacy directory from builds that could read EPUBs; nothing writes it
+    // now, but keeping it here lets the pruner and the cache-clear screen remove it.
+    private val CACHE_DIRS = arrayOf("docs", "docx", "odt", "slides", "epub")
+
+    /** Largest file Leaf will copy into its cache, before parsing. */
+    private const val MAX_COPY_BYTES = 512L * 1024 * 1024
 
     private fun save(ctx: Context, list: List<Recent>) {
         val arr = JSONArray()
@@ -294,6 +328,7 @@ object Prefs {
     fun setKeepAwake(ctx: Context, v: Boolean) = p(ctx).edit().putBoolean("keepAwake", v).apply()
 
     private const val POS_PREFIX = "pos:"
+    private const val OFFSET_PREFIX = "posOff:"
 
     /** Remembers a reading position for a document key ("leaf/<hash>"). */
     fun savePosition(ctx: Context, key: String?, pos: Int) {
@@ -305,16 +340,32 @@ object Prefs {
     fun position(ctx: Context, key: String?): Int =
         if (key == null) -1 else p(ctx).getInt(POS_PREFIX + key, -1)
 
+    /** Remembers how far into the current page/chapter the reader was, in pixels. */
+    fun savePositionOffset(ctx: Context, key: String?, offset: Int) {
+        if (key == null) return
+        p(ctx).edit().putInt(OFFSET_PREFIX + key, offset).apply()
+    }
+
+    fun positionOffset(ctx: Context, key: String?): Int =
+        if (key == null) 0 else p(ctx).getInt(OFFSET_PREFIX + key, 0)
+
     /**
      * Drops positions whose document is no longer kept anywhere. [keep] holds the same
      * short hashes the cache uses, so a cleared recent list also forgets where it was.
+     * One editor is used for the whole sweep instead of one apply() per key.
      */
     fun prunePositions(ctx: Context, keep: Set<String>) {
         val prefs = p(ctx)
+        val edit = prefs.edit()
         for (key in prefs.all.keys) {
-            if (!key.startsWith(POS_PREFIX)) continue
-            val hash = key.removePrefix(POS_PREFIX).substringAfterLast('/')
-            if (hash !in keep) prefs.edit().remove(key).apply()
+            val prefix = when {
+                key.startsWith(POS_PREFIX) -> POS_PREFIX
+                key.startsWith(OFFSET_PREFIX) -> OFFSET_PREFIX
+                else -> continue
+            }
+            val hash = key.removePrefix(prefix).substringAfterLast('/')
+            if (hash !in keep) edit.remove(key)
         }
+        edit.apply()
     }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs parser tests on the desktop JVM (no device, no Android SDK, no Gradle).
-#   * smoke.kt  - pure helpers: magic bytes, chunking, Markdown, RTF, PalmDOC
-#   * Formats.kt - builds real EPUB/DOCX/XLSX/ODT/MOBI containers and parses them
+#   * Smoke.kt   - pure helpers: magic bytes, chunking, Markdown, RTF, CSV, search
+#   * Formats.kt - builds real DOCX/XLSX/ODT/PPTX containers and parses them
 # kxml2 stands in for Android's Expat-backed XmlPullParser.
 set -euo pipefail
 

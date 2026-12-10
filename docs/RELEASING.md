@@ -3,16 +3,19 @@
 A release is a commit where every check below is green. Tag it, build it, hand out
 the APK.
 
-1. `./test.sh` — parser, HTML-safety and format-table checks on the desktop JVM.
+1. `./test.sh` — parser, HTML-safety, CSS-safety and format-table checks on the desktop JVM.
 2. `./tests/build_gate.sh` — the build refuses to ship an APK when d8 reports a
    Kotlin-metadata error.
 3. `./smoke.sh` with a phone attached — opens a file through the real picker and
-   fails if the app crashes.
+   fails if the app crashes. CI also boots an API 30 emulator and opens a text file
+   through the document provider on every push.
 4. Bump `android:versionCode` (must increase) and `android:versionName` in
    `AndroidManifest.xml`; the APK name follows the version name.
 5. `git tag vX.Y.Z` on the green commit, then `./build.sh`.
 6. Back up `leaf-release.keystore` somewhere outside this repository. It is
    intentionally not tracked, and Android will refuse updates signed by any other key.
+   Its password can be supplied with `LEAF_KEYSTORE_PASS`; the default remains the one
+   older builds used.
 
 ## Toolchain note
 

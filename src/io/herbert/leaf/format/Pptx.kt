@@ -22,6 +22,13 @@ object Pptx {
     /** Slides per chapter in the reader, chosen to keep decoded pictures bounded. */
     private const val SLIDES_PER_CHAPTER = 10
 
+    /** Upper bound on a single deck, so a hostile file cannot build unbounded HTML. */
+    private const val MAX_SLIDES = 800
+    private const val MAX_HTML = 12 * 1024 * 1024
+
+    /** Largest single paragraph Leaf will build before flagging the deck as partial. */
+    private const val MAX_PARA = 2 * 1024 * 1024
+
     private class Xfrm(val x: Int, val y: Int, val cx: Int, val cy: Int)
 
     /**
@@ -56,17 +63,40 @@ object Pptx {
             return listOf(Chapter("Slides", "<p>This presentation has no readable slides.</p>"))
         }
         mediaDir.mkdirs()
-        val bodies = slides.map { slide(z, it.name, sw, sh, mediaDir) }
-        if (bodies.size <= SLIDES_PER_CHAPTER) {
-            return listOf(Chapter("Slides", bodies.joinToString("")))
+        val mediaBudget = MediaBudget()
+        // Build and release one slide at a time. Keeping every slide body before chunking
+        // meant a 500-slide deck held its whole HTML (and every decoded image path) at once.
+        val chapters = ArrayList<Chapter>()
+        val chunk = StringBuilder()
+        var inChunk = 0
+        var total = 0
+        var emitted = 0
+        for (entry in slides.take(MAX_SLIDES)) {
+            val body = slide(z, entry.name, sw, sh, mediaDir, mediaBudget)
+            chunk.append(body)
+            total += body.length
+            inChunk++
+            emitted++
+            if (inChunk == SLIDES_PER_CHAPTER) {
+                val first = chapters.size * SLIDES_PER_CHAPTER + 1
+                chapters.add(Chapter("Slides $first\u2013${first + inChunk - 1}", chunk.toString()))
+                chunk.setLength(0)
+                inChunk = 0
+            }
+            if (total > MAX_HTML) break
         }
-        // Long decks are paged in groups so the WebView never holds the whole thing (and
-        // every picture in it) in memory at once.
-        return bodies.chunked(SLIDES_PER_CHAPTER).mapIndexed { i, chunk ->
-            val first = i * SLIDES_PER_CHAPTER + 1
-            val last = first + chunk.size - 1
-            Chapter("Slides $first\u2013$last", chunk.joinToString(""))
+        if (chunk.isNotEmpty()) {
+            val first = chapters.size * SLIDES_PER_CHAPTER + 1
+            chapters.add(
+                if (chapters.isEmpty()) Chapter("Slides", chunk.toString())
+                else Chapter("Slides $first\u2013${first + inChunk - 1}", chunk.toString())
+            )
         }
+        if (slides.size > MAX_SLIDES || total > MAX_HTML) {
+            chapters.add(Chapter("Slides", "<p class=\"note\">This deck is very large; Leaf shows the first " +
+                emitted + " slides.</p>"))
+        }
+        return chapters.ifEmpty { listOf(Chapter("Slides", "<p>This presentation has no readable slides.</p>")) }
     }
 
     private fun slideSize(z: ZipFile): Pair<Int, Int> {
@@ -89,7 +119,7 @@ object Pptx {
         return 12192000 to 6858000
     }
 
-    private fun slide(z: ZipFile, path: String, sw: Int, sh: Int, mediaDir: File): String {
+    private fun slide(z: ZipFile, path: String, sw: Int, sh: Int, mediaDir: File, mediaBudget: MediaBudget): String {
         val baseDir = path.substringBeforeLast('/')
         val part = path.substringAfterLast('/')
         val links = Parts.rels(z, "$baseDir/_rels/$part.rels")
@@ -98,7 +128,7 @@ object Pptx {
         for ((id, rel) in links) {
             if (!rel.type.endsWith("/image")) continue
             val target = Parts.resolve(baseDir, rel.target) ?: continue
-            Parts.extract(z, target, mediaDir)?.let { images[id] = it }
+            Parts.extract(z, target, mediaDir, mediaBudget)?.let { images[id] = it }
         }
         val layout = links.values.firstOrNull { it.type.endsWith("/slideLayout") }
             ?.let { Parts.resolve(baseDir, it.target) }
@@ -120,6 +150,7 @@ object Pptx {
         var img: String? = null
         var phIdx: Int? = null
         var phType: String? = null
+        var shapeLink: String? = null
         var inSpPr = false
         var inTxBody = false
         var inRPr = false
@@ -149,6 +180,7 @@ object Pptx {
             img = null
             phIdx = null
             phType = null
+            shapeLink = null
             runSize = 0; runBold = false; runItalic = false
             runColor = null
             align = null
@@ -157,6 +189,19 @@ object Pptx {
         fun vw(pt: Double): Double = pt / (sw / EMU_PER_PT) * 100.0
 
         fun num(v: Double): String = String.format(Locale.US, "%.2f", v)
+
+        /** An external target the reader may hand to the browser. */
+        fun externalHref(id: String?): String? {
+            val target = id?.let { links[it]?.target } ?: return null
+            val lower = target.lowercase()
+            return if (lower.startsWith("http://") || lower.startsWith("https://") ||
+                lower.startsWith("mailto:")
+            ) {
+                Html.esc(target)
+            } else {
+                null
+            }
+        }
 
         // Local functions cannot be referenced before their declaration, so the
         // transforms come first and the thin wrappers after.
@@ -216,12 +261,17 @@ object Pptx {
             if (fill != null) out.append(";background:#").append(fill)
             out.append("\">")
             if (img != null) out.append("<img src=\"").append(img).append("\" alt=\"\">")
+            val inner = StringBuilder()
             if (text.isNotEmpty()) {
-                out.append("<div class=\"tx\" style=\"font-size:").append(num(vw(18.0))).append("vw")
+                inner.append("<div class=\"tx\" style=\"font-size:").append(num(vw(18.0))).append("vw")
                 val back = fill ?: bg
-                if (back != null && isDark(back)) out.append(";color:#FFFFFF")
-                out.append("\">").append(text).append("</div>")
+                if (back != null && isDark(back)) inner.append(";color:#FFFFFF")
+                inner.append("\">").append(text).append("</div>")
             }
+            val link = shapeLink
+            if (link != null) out.append("<a href=\"").append(link).append("\">")
+            out.append(inner)
+            if (link != null) out.append("</a>")
             out.append("</div>")
             resetShape()
         }
@@ -279,7 +329,7 @@ object Pptx {
                                 gChExtY = Xmls.attr(xp, "cy")?.toIntOrNull() ?: 0
                             }
                             "srgbClr" -> {
-                                val v = Xmls.attr(xp, "val")?.takeIf { it.length == 6 }
+                                val v = Html.hexColor(Xmls.attr(xp, "val"))
                                 if (v != null) {
                                     when {
                                         inRPr -> runColor = v
@@ -289,6 +339,9 @@ object Pptx {
                                 }
                             }
                             "blip" -> img = Xmls.attr(xp, "embed")?.let { images[it] }
+                            "hlinkClick" -> if (!inRPr) {
+                                shapeLink = externalHref(Xmls.attr(xp, "id"))
+                            }
                             "pPr" -> align = Xmls.attr(xp, "algn")
                             "p" -> if (inTxBody) {
                                 para.setLength(0)
@@ -306,23 +359,31 @@ object Pptx {
                                 val sz = Xmls.attr(xp, "sz")?.toIntOrNull()
                                 if (sz != null && sz > 0) runSize = sz
                             }
-                            "br" -> if (inTxBody) para.append("<br>")
+                            "br" -> if (inTxBody) {
+                                if (para.length < MAX_PARA) para.append("<br>") else partial = true
+                            }
                             "t" -> if (inTxBody) {
                                 val raw = Xmls.text(xp)
                                 if (raw.isNotEmpty()) {
-                                    val style = StringBuilder()
-                                    if (runSize > 0) {
-                                        style.append("font-size:").append(num(vw(runSize / 100.0))).append("vw;")
-                                    }
-                                    if (runColor != null) style.append("color:#").append(runColor).append(';')
-                                    if (runBold) style.append("font-weight:600;")
-                                    if (runItalic) style.append("font-style:italic;")
-                                    val escaped = Html.esc(raw)
-                                    if (style.isEmpty()) {
-                                        para.append(escaped)
+                                    if (para.length >= MAX_PARA) {
+                                        partial = true
                                     } else {
-                                        para.append("<span style=\"").append(style).append("\">")
-                                            .append(escaped).append("</span>")
+                                        val style = StringBuilder()
+                                        if (runSize > 0) {
+                                            style.append("font-size:").append(num(vw(runSize / 100.0))).append("vw;")
+                                        }
+                                        if (runColor != null) style.append("color:#").append(runColor).append(';')
+                                        if (runBold) style.append("font-weight:600;")
+                                        if (runItalic) style.append("font-style:italic;")
+                                        val escaped = Html.esc(raw)
+                                        val added = if (style.isEmpty()) {
+                                            escaped
+                                        } else {
+                                            "<span style=\"$style\">$escaped</span>"
+                                        }
+                                        val room = MAX_PARA - para.length
+                                        para.append(added, 0, minOf(added.length, room))
+                                        if (added.length > room) partial = true
                                     }
                                 }
                             }

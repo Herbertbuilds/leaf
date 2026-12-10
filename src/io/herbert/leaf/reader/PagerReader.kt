@@ -1,6 +1,7 @@
 package io.herbert.leaf.reader
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -48,8 +49,12 @@ class PagerReader(
         counter.gravity = Gravity.CENTER
 
         seek = SeekBar(ctx)
+        val accent = ColorStateList.valueOf(Ui.accent(dark))
+        seek.progressTintList = accent
+        seek.thumbTintList = accent
         seek.max = (source.pageCount - 1).coerceAtLeast(0)
         seek.isEnabled = source.pageCount > 1
+        seek.contentDescription = "Page slider"
         seek.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
             override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
                 if (fromUser) list.setSelection(progress)
@@ -105,7 +110,7 @@ class PagerReader(
 
     override fun position(): Int = list.firstVisiblePosition.coerceIn(0, (source.pageCount - 1).coerceAtLeast(0))
 
-    override fun restorePosition(pos: Int) {
+    override fun restorePosition(pos: Int, offset: Int) {
         val p = pos.coerceIn(0, (source.pageCount - 1).coerceAtLeast(0))
         list.setSelection(p)
         updateLabel(p)
@@ -117,6 +122,9 @@ class PagerReader(
         list.cacheColorHint = Ui.bg(dark)
         bar.setBackgroundColor(Ui.surface(dark))
         counter.setTextColor(Ui.dim(dark))
+        val accent = ColorStateList.valueOf(Ui.accent(dark))
+        seek.progressTintList = accent
+        seek.thumbTintList = accent
         for (i in 0 until list.childCount) (list.getChildAt(i) as? PageView)?.setPlaceholder(Ui.bg(dark))
         list.invalidateViews()
     }

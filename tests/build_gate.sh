@@ -4,7 +4,8 @@
 set -euo pipefail
 
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-BT34="$HOME/.cache/leaf-toolchain/sdk/build-tools/34.0.0"
+TC="${LEAF_TOOLCHAIN:-$HOME/.cache/leaf-toolchain}"
+BT34="$TC/sdk/build-tools/34.0.0"
 
 fail() {
 	echo "FAIL: $*" >&2

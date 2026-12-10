@@ -18,6 +18,7 @@ enum class Fmt(val label: String) {
     MOBI("Kindle book"),
     RTF("Rich text"),
     MARKDOWN("Markdown"),
+    CSV("CSV"),
     TEXT("Plain text"),
     ARCHIVE("Archive"),
     UNKNOWN("Unknown"),
@@ -73,7 +74,7 @@ object Sniff {
     /** Formats Leaf actually draws. Everything else is reported, not parsed. */
     fun renderable(fmt: Fmt): Boolean = when (fmt) {
         Fmt.PDF, Fmt.DOCX, Fmt.XLSX, Fmt.PPTX, Fmt.ODT, Fmt.RTF,
-        Fmt.TEXT, Fmt.MARKDOWN -> true
+        Fmt.TEXT, Fmt.MARKDOWN, Fmt.CSV -> true
         Fmt.EPUB, Fmt.CBZ, Fmt.MOBI, Fmt.ARCHIVE, Fmt.UNKNOWN -> false
     }
 
@@ -87,12 +88,21 @@ object Sniff {
             Head.RTF -> Fmt.RTF
             Head.TEXT -> {
                 val n = name.lowercase()
-                if (n.endsWith(".md") || n.endsWith(".markdown") || n.endsWith(".mdx")) Fmt.MARKDOWN else Fmt.TEXT
+                when {
+                    n.endsWith(".md") || n.endsWith(".markdown") || n.endsWith(".mdx") -> Fmt.MARKDOWN
+                    n.endsWith(".csv") -> Fmt.CSV
+                    else -> Fmt.TEXT
+                }
             }
             // UTF-16 text is full of NUL bytes, so the byte heuristic calls it binary.
             // For a file whose name already says "text", trust the name and let
             // TextCodec's BOM handling do the decoding.
-            Head.BINARY -> if (ext == "txt" || ext == "csv" || ext == "md") Fmt.TEXT else Fmt.UNKNOWN
+            Head.BINARY -> when (ext) {
+                "md", "markdown", "mdx" -> Fmt.MARKDOWN
+                "csv" -> Fmt.CSV
+                "txt" -> Fmt.TEXT
+                else -> Fmt.UNKNOWN
+            }
             // Leaf is a document reader: web pages and pictures deliberately have no
             // renderer, so they fall through to the honest "unsupported" screen.
             Head.PNG, Head.JPEG, Head.GIF, Head.WEBP, Head.BMP, Head.HTML,
@@ -120,12 +130,23 @@ object Sniff {
                 z.getEntry("word/document.xml") != null -> Fmt.DOCX
                 z.getEntry("xl/workbook.xml") != null -> Fmt.XLSX
                 z.getEntry("ppt/presentation.xml") != null -> Fmt.PPTX
-                z.entries().toList().any { !it.isDirectory && Magic.isImageName(it.name) } -> Fmt.CBZ
+                // Scan a bounded number of names: a zip with a million entries must not
+                // turn format detection into a memory test.
+                hasImage(z) -> Fmt.CBZ
                 else -> Fmt.ARCHIVE
             }
         }
-    } catch (_: IOException) {
+    } catch (_: Throwable) {
         Fmt.UNKNOWN
+    }
+
+    private fun hasImage(z: ZipFile): Boolean {
+        var seen = 0
+        for (e in z.entries()) {
+            if (++seen > 4096) return false
+            if (!e.isDirectory && Magic.isImageName(e.name)) return true
+        }
+        return false
     }
 
     fun readHead(file: File, want: Int): ByteArray = try {

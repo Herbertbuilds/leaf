@@ -18,6 +18,9 @@ object Odt {
 
     private val SKIP = setOf("annotation", "note", "note-body", "tracked-changes")
 
+    /** Largest single paragraph/span Leaf will build before flagging the file as partial. */
+    private const val MAX_PARA = 2 * 1024 * 1024
+
     private class Style(
         val align: String? = null,
         val marginLeft: String? = null,
@@ -75,14 +78,14 @@ object Odt {
         fun start(xp: XmlPullParser) {
             when (Xmls.local(xp)) {
                 "paragraph-properties" -> {
-                    align = Xmls.attr(xp, "text-align")
-                    marginLeft = Xmls.attr(xp, "margin-left")
-                    marginRight = Xmls.attr(xp, "margin-right")
-                    textIndent = Xmls.attr(xp, "text-indent")
-                    bg = Xmls.attr(xp, "background-color")?.takeIf { it != "transparent" }
+                    align = Html.cssAlign(Xmls.attr(xp, "text-align"))
+                    marginLeft = Html.cssLength(Xmls.attr(xp, "margin-left"))
+                    marginRight = Html.cssLength(Xmls.attr(xp, "margin-right"))
+                    textIndent = Html.cssLength(Xmls.attr(xp, "text-indent"))
+                    bg = Html.cssColor(Xmls.attr(xp, "background-color"))?.takeIf { it != "transparent" }
                 }
                 "table-cell-properties" -> {
-                    bg = Xmls.attr(xp, "background-color")?.takeIf { it != "transparent" }
+                    bg = Html.cssColor(Xmls.attr(xp, "background-color"))?.takeIf { it != "transparent" }
                 }
                 "text-properties" -> {
                     bold = Xmls.attr(xp, "font-weight")?.equals("bold", true) ?: false
@@ -91,8 +94,8 @@ object Odt {
                         ?.let { it.isNotEmpty() && !it.equals("none", true) } ?: false
                     strike = Xmls.attr(xp, "text-line-through-style")
                         ?.let { it.isNotEmpty() && !it.equals("none", true) } ?: false
-                    color = Xmls.attr(xp, "color")
-                    size = Xmls.attr(xp, "font-size")
+                    color = Html.cssColor(Xmls.attr(xp, "color"))
+                    size = Html.cssLength(Xmls.attr(xp, "font-size"))
                 }
             }
         }
@@ -108,12 +111,15 @@ object Odt {
         val styles = readStyles(z, "styles.xml")
         val numberedLists = readNumberedLists(z, "styles.xml", "content.xml")
         mediaDir.mkdirs()
+        val mediaBudget = MediaBudget()
 
         val out = StringBuilder()
         val para = StringBuilder()
         val spanBuf = ArrayList<StringBuilder>()
         val spanOpen = ArrayList<String>()
         val spanClose = ArrayList<String>()
+        // A malformed paragraph or span must not grow without bound before </text:p>.
+        var paraOverflow = false
 
         var inAuto = false
         var inText = false
@@ -137,11 +143,32 @@ object Odt {
 
         fun target(): StringBuilder = if (spanBuf.isEmpty()) para else spanBuf[spanBuf.size - 1]
 
+        /** Appends text without letting one element grow past the paragraph cap. */
+        fun appendText(s: CharSequence) {
+            val t = target()
+            if (t.length >= MAX_PARA) {
+                paraOverflow = true
+                return
+            }
+            val room = MAX_PARA - t.length
+            val take = minOf(s.length, room)
+            t.append(s, 0, take)
+            if (take < s.length) paraOverflow = true
+        }
+
         fun closeSpan() {
             val inner = spanBuf.removeAt(spanBuf.size - 1)
             val open = spanOpen.removeAt(spanOpen.size - 1)
             val close = spanClose.removeAt(spanClose.size - 1)
-            target().append(open).append(inner).append(close)
+            val t = target()
+            if (t.length >= MAX_PARA) {
+                paraOverflow = true
+                return
+            }
+            val text = inner.toString()
+            val room = (MAX_PARA - t.length).coerceAtLeast(0)
+            t.append(open).append(text, 0, minOf(text.length, room)).append(close)
+            if (text.length > room) paraOverflow = true
         }
 
         fun flush() {
@@ -166,7 +193,7 @@ object Odt {
         fun emitImage(href: String?) {
             if (href == null) return
             val path = Parts.resolve("", href) ?: return
-            val name = Parts.extract(z, path, mediaDir) ?: return
+            val name = Parts.extract(z, path, mediaDir, mediaBudget) ?: return
             target().append("<img class=\"docimg\" src=\"").append(name).append("\" alt=\"\"")
             val w = frameW
             val h = frameH
@@ -182,12 +209,20 @@ object Odt {
         }
 
         var partial = false
+        // Bounded the same way as Docx: a damaged or hostile package stops contributing
+        // once the rendered body is already far larger than a chapter.
+        val outputCap = if (maxChars == Int.MAX_VALUE) 8 * 1024 * 1024
+        else maxOf(8 * 1024 * 1024, maxChars * 8)
 
         try {
             z.getInputStream(entry).use { ins ->
                 val xp = Xmls.parser(ins)
                 var ev = xp.eventType
                 while (ev != XmlPullParser.END_DOCUMENT) {
+                    if (out.length > outputCap) {
+                        partial = true
+                        break
+                    }
                     val name = when (ev) {
                         XmlPullParser.START_TAG, XmlPullParser.END_TAG -> Xmls.local(xp)
                         else -> ""
@@ -249,8 +284,8 @@ object Odt {
                                     frameW = null
                                     frameH = null
                                 }
-                                "width" -> if (inFrame) frameW = Xmls.text(xp)
-                                "height" -> if (inFrame) frameH = Xmls.text(xp)
+                                "width" -> if (inFrame) frameW = Html.cssLength(Xmls.text(xp))
+                                "height" -> if (inFrame) frameH = Html.cssLength(Xmls.text(xp))
                                 "image" -> emitImage(Xmls.attr(xp, "href"))
                             }
                         }
@@ -294,7 +329,7 @@ object Odt {
                             }
                         }
                     } else if (ev == XmlPullParser.TEXT || ev == XmlPullParser.CDSECT) {
-                        if (inText && !inAuto && skip == 0) target().append(Html.esc(xp.text ?: ""))
+                        if (inText && !inAuto && skip == 0) appendText(Html.esc(xp.text ?: ""))
                     }
                     ev = xp.next()
                 }
@@ -302,6 +337,7 @@ object Odt {
         } catch (_: Throwable) {
             partial = true
         }
+        if (paraOverflow) partial = true
         if (heading > 0 || para.isNotEmpty()) flush()
 
         var content = out.toString().ifEmpty { "<p>This document has no text body.</p>" }
@@ -401,18 +437,10 @@ object Odt {
         return ordered
     }
 
-    private fun cssAlign(v: String?): String? = when (v) {
-        null -> null
-        "start" -> "left"
-        "end" -> "right"
-        "justify" -> "justify"
-        else -> v
-    }
-
     private fun paraCss(s: Style?): String {
         if (s == null) return ""
         val sb = StringBuilder()
-        if (s.align != null) sb.append("text-align:").append(cssAlign(s.align)).append(';')
+        if (s.align != null) sb.append("text-align:").append(s.align).append(';')
         if (s.marginLeft != null) sb.append("margin-left:").append(s.marginLeft).append(';')
         if (s.marginRight != null) sb.append("margin-right:").append(s.marginRight).append(';')
         if (s.textIndent != null) sb.append("text-indent:").append(s.textIndent).append(';')

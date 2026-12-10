@@ -1,10 +1,9 @@
 package io.herbert.leaf
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
-import android.graphics.Typeface
+
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -59,7 +58,7 @@ class MainActivity : Activity() {
         }
         val leaf = Ui.label(this, 13f, Ui.accent(dark), "LEAF").apply {
             letterSpacing = 0.22f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+            setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
         }
         val settings = TextView(this).apply {
             // The variation selector asks for the text glyph instead of a colour emoji.
@@ -69,7 +68,10 @@ class MainActivity : Activity() {
             minWidth = d(48)
             minHeight = d(48)
             setTextColor(Ui.dim(dark))
+            background = Ui.round(android.graphics.Color.TRANSPARENT, 24f, this@MainActivity)
+            foreground = Ui.borderlessRipple(this@MainActivity, dark)
             isClickable = true
+            isFocusable = true
             contentDescription = "Settings"
             setOnClickListener {
                 startActivity(Intent(this@MainActivity, SettingsActivity::class.java))
@@ -82,9 +84,7 @@ class MainActivity : Activity() {
             addView(settings, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         }
         header.addView(headerTop, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
-        header.addView(Ui.label(this, 30f, Ui.text(dark), "Read documents").apply {
-            typeface = Typeface.create("sans-serif-light", Typeface.NORMAL)
-        })
+        header.addView(Ui.label(this, 30f, Ui.text(dark), "Read documents"))
         header.addView(Ui.label(this, 13f, Ui.dim(dark), "Opens instantly. Nothing leaves your phone.").apply {
             setPadding(0, d(2), 0, 0)
         })
@@ -93,11 +93,11 @@ class MainActivity : Activity() {
             text = "Open a file"
             gravity = Gravity.CENTER
             textSize = 15f
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-            setTextColor(if (dark) 0xFF062018.toInt() else 0xFFFFFFFF.toInt())
-            background = Ui.round(Ui.accent(dark), 14f, this@MainActivity)
+            setTextColor(Ui.onPrimary(dark))
+            background = Ui.rippleRound(Ui.accent(dark), 14f, this@MainActivity, dark)
             setPadding(0, d(15), 0, d(15))
             isClickable = true
+            isFocusable = true
             setOnClickListener { pick() }
         }
 
@@ -117,7 +117,9 @@ class MainActivity : Activity() {
             setTextColor(Ui.accent(dark))
             // Vertical padding makes the tap target comfortable without moving the text.
             setPadding(d(12), d(8), 0, d(8))
+            foreground = Ui.borderlessRipple(this@MainActivity, dark)
             isClickable = true
+            isFocusable = true
             visibility = View.GONE
             setOnClickListener { confirmClearAll() }
         }
@@ -137,6 +139,9 @@ class MainActivity : Activity() {
             dividerHeight = 0
             setBackgroundColor(Ui.COLOR_NONE)
             cacheColorHint = Ui.COLOR_NONE
+            // Explicit bounded ripple so a tapped recent reads as pressed, even though
+            // the list itself is transparent.
+            selector = Ui.selectableItemBackground(this@MainActivity, dark)
             isVerticalScrollBarEnabled = false
             setOnItemClickListener { _, _, position, _ -> open(items[position]) }
             setOnItemLongClickListener { _, _, position, _ ->
@@ -157,7 +162,8 @@ class MainActivity : Activity() {
 
         val footer = Ui.label(
             this, 11f, Ui.dim(dark),
-            "PDF \u00b7 DOCX \u00b7 TXT \u00b7 XLSX \u00b7 PPTX \u00b7 ODT \u00b7 RTF \u00b7 MD \u00b7 CSV"
+            "PDF \u00b7 DOCX \u00b7 TXT \u00b7 XLSX \u00b7 PPTX \u00b7 ODT \u00b7 RTF \u00b7 MD \u00b7 CSV\n" +
+                "Long-press a file to remove it from this list."
         ).apply {
             gravity = Gravity.CENTER
             setPadding(d(16), d(10), d(16), d(14))
@@ -253,8 +259,7 @@ class MainActivity : Activity() {
                     .putExtra(ReaderActivity.EXTRA_NAME, recent.name)
             )
         } catch (t: Throwable) {
-            val dlg = Ui.dialogContext(this, dark)
-            AlertDialog.Builder(dlg, Ui.dialogTheme(dark))
+            Ui.dialogBuilder(this, dark)
                 .setTitle("Cannot open")
                 .setMessage("${recent.name}\n\nLeaf could not start the reader for this file.\n\nRemove it from the list and pick it again.")
                 .setPositiveButton("OK", null)
@@ -265,8 +270,7 @@ class MainActivity : Activity() {
     private fun confirmClearAll() {
         if (items.isEmpty()) return
         val count = items.size
-        val dlg = Ui.dialogContext(this, dark)
-        AlertDialog.Builder(dlg, Ui.dialogTheme(dark))
+        Ui.dialogBuilder(this, dark)
             .setTitle("Clear all recents?")
             .setMessage(
                 if (count == 1) "The one file on this list is removed.\n\nThe file itself is not deleted."
@@ -283,8 +287,7 @@ class MainActivity : Activity() {
 
     private fun confirmForget(position: Int) {
         val recent = items.getOrNull(position) ?: return
-        val dlg = Ui.dialogContext(this, dark)
-        AlertDialog.Builder(dlg, Ui.dialogTheme(dark))
+        Ui.dialogBuilder(this, dark)
             .setTitle("Remove from recents?")
             .setMessage(recent.name)
             .setPositiveButton("Remove") { _, _ ->
@@ -316,13 +319,13 @@ class MainActivity : Activity() {
             name.text = item.name
             name.maxLines = 1
             name.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            val now = System.currentTimeMillis()
+            val age = now - item.last
             meta.text = "opened " + when {
                 item.last <= 0L -> "recently"
-                System.currentTimeMillis() - item.last < 60_000 -> "just now"
-                System.currentTimeMillis() - item.last < 3_600_000 ->
-                    "${(System.currentTimeMillis() - item.last) / 60_000} min ago"
-                System.currentTimeMillis() - item.last < 86_400_000 ->
-                    "${(System.currentTimeMillis() - item.last) / 3_600_000} h ago"
+                age < 60_000 -> "just now"
+                age < 3_600_000 -> "${age / 60_000} min ago"
+                age < 86_400_000 -> "${age / 3_600_000} h ago"
                 else -> java.text.SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(Date(item.last))
             }
             return row

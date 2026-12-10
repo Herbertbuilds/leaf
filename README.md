@@ -29,11 +29,14 @@ No toolbars you never use, no ads, no network access and no third-party librarie
 | **ODT** | Same white-page treatment: pictures, tables, lists, and the paragraph and text styles the file declares |
 | **RTF** | Control-word parser to plain text |
 | **Markdown** | Converted to HTML (headings, lists, code, emphasis, links) |
-| **TXT / CSV** | Chunked into 6 KB rows so layout stays instant |
+| **CSV** | Quoted fields and comma/semicolon/tab separators, drawn as a spreadsheet grid |
+| **TXT** | Chunked into 6 KB rows so layout stays instant |
 
 That's the full list: `.pdf`, `.docx`, `.txt`, `.xlsx`, `.pptx`, `.odt`, `.rtf`, `.md` and `.csv`. EPUB, MOBI, comic archives, web pages, images and ordinary archives are refused with an explanation instead of a blank screen. Nothing is copied or parsed for them, and renaming a file doesn't fool it because the bytes are checked too. The file picker only offers the supported types, and recents saved for formats Leaf used to read are dropped the first time the home screen opens.
 
 The first open copies the file into Leaf's cache and later opens reuse that copy. A recent entry therefore still works after a reboot, an app update, or Android's permission cleanup removing the original provider grant.
+
+Leaf remembers where you stopped: the page for a PDF, the chapter and scroll position for a Word file or web-shaped page, and the chunk for plain text. Hyperlinks in a document open in your browser; images and other requests stay inside the reader.
 
 ## Search
 
@@ -65,11 +68,11 @@ The reader menu keeps the things you reach for while reading: Search, Bigger/Sma
 
 ## Install
 
-**From Releases:** download the latest `Leaf-1.5.5.apk` from the [Releases page](https://github.com/Herbertbuilds/leaf/releases/latest) on your phone and open it.
+**From Releases:** download the latest `Leaf-*.apk` from the [Releases page](https://github.com/Herbertbuilds/leaf/releases/latest) on your phone and open it.
 
 **Sideload your own build (no computer needed)**
 
-1. Copy `dist/Leaf-1.5.5.apk` to the phone (USB, cloud drive, `python3 -m http.server`, and so on).
+1. Copy `dist/Leaf-*.apk` to the phone (USB, cloud drive, `python3 -m http.server`, and so on).
 2. Open it from the Files app.
 3. When Android says unknown apps are blocked, tap **Settings** and allow installs for the app you opened it from (Files, Chrome, and so on).
 4. Tap **Install**. Play Protect may warn about an unknown developer. That's expected for a self-signed personal build, so choose **Install anyway**.
@@ -77,7 +80,7 @@ The reader menu keeps the things you reach for while reading: Search, Bigger/Sma
 **Over USB with adb**
 
 ```bash
-adb install -r dist/Leaf-1.5.5.apk
+adb install -r dist/Leaf-*.apk
 ```
 
 `adb` ships in Android's platform-tools, not in this repo's toolchain. Install it with your distro package (`sudo pacman -S android-tools`) or download `https://dl.google.com/android/repository/platform-tools-latest-linux.zip`. Turn on **Developer options → USB debugging** on the phone first and accept the RSA fingerprint prompt.
@@ -101,15 +104,15 @@ TC=$HOME/.cache/leaf-toolchain && mkdir -p $TC && cd $TC
 curl -L -o jre.tar.gz "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jre/hotspot/normal/eclipse"
 tar xzf jre.tar.gz
 
-# Android build-tools 34 and platform 34, straight from Google
-curl -L -o bt.zip "https://dl.google.com/android/repository/build-tools_r34-linux.zip"
+# Android build-tools 35 and platform 35, straight from Google
+curl -L -o bt.zip "https://dl.google.com/android/repository/build-tools_r35_linux.zip"
 unzip -q bt.zip -d btraw && rm bt.zip
 mkdir -p sdk/build-tools sdk/platforms
-mv "$(dirname "$(find btraw -name aapt2 -type f | head -1)")" sdk/build-tools/34.0.0
+mv "$(dirname "$(find btraw -name aapt2 -type f | head -1)")" sdk/build-tools/35.0.0
 
-curl -L -o platform.zip "https://dl.google.com/android/repository/platform-34-ext7_r01.zip"
+curl -L -o platform.zip "https://dl.google.com/android/repository/platform-35_r01.zip"
 unzip -q platform.zip -d praw && rm platform.zip
-mv "$(dirname "$(find praw -name android.jar -type f | head -1)")" sdk/platforms/android-34
+mv "$(dirname "$(find praw -name android.jar -type f | head -1)")" sdk/platforms/android-35
 
 # Kotlin compiler
 curl -L -o kotlin.zip "https://github.com/JetBrains/kotlin/releases/download/v2.0.21/kotlin-compiler-2.0.21.zip"
@@ -120,7 +123,7 @@ unzip -q kotlin.zip && rm kotlin.zip
 
 ```bash
 ./test.sh     # parser tests on the desktop JVM
-./build.sh    # → dist/Leaf-1.5.5.apk
+./build.sh    # → dist/Leaf-<version>.apk
 ```
 
 `test.sh` needs `tests/lib/kxml2-2.3.0.jar` (43 KB) to stand in for Android's Expat-backed `XmlPullParser`:
@@ -131,10 +134,14 @@ curl -L -o tests/lib/kxml2-2.3.0.jar \
   https://repo1.maven.org/maven2/net/sf/kxml/kxml2/2.3.0/kxml2-2.3.0.jar
 ```
 
-`build.sh` generates `leaf-release.keystore` on first run (alias `leaf`, password `leaf-leaf-leaf`) with `keytool`, or with `openssl` if the JDK's `keytool` is missing.
+`build.sh` generates `leaf-release.keystore` on first run (alias `leaf`, password `leaf-leaf-leaf`) with `keytool`, or with `openssl` if the JDK's `keytool` is missing. Set `LEAF_KEYSTORE_PASS` to use a different password; `apksigner` reads it from the environment, not the command line.
 
 > [!IMPORTANT]
 > Keep that keystore file. Android only lets you update an installed app with an APK signed by the same key.
+
+> Build-tools 35 and platform 35 are the recommended pair. The build also works with 34
+> (it falls back to the highest installed platform), but newer build-tools parse the
+> Kotlin 2.0 metadata without the d8 warning the gate exists to catch.
 
 ## Layout
 
@@ -142,11 +149,14 @@ curl -L -o tests/lib/kxml2-2.3.0.jar \
 AndroidManifest.xml          no permissions, two activities
 res/                         adaptive launcher icon only
 src/io/herbert/leaf/
-  core/                      pure Kotlin: magic bytes, chunking, Markdown, RTF, search
+  core/                      pure Kotlin: magic bytes, chunking, Markdown, RTF, CSV, search
   format/                    DOCX, XLSX, PPTX, ODT parsers
   reader/                    page pager, text pager, HTML reader, page cache
+  DocumentOpener.kt          copy, sniff, parse and unpack on the background thread
   MainActivity.kt            home: picker + recents
-  ReaderActivity.kt          reader chrome, search bar, menu, background loading
+  ReaderActivity.kt          reader chrome, menu, background loading
+  SearchBar.kt               find field, debounce, match counter
+  TopBar.kt                  shared reader/settings title bar
 tests/Smoke.kt               desktop checks for the pure helpers
 tests/Formats.kt             builds real DOCX/XLSX/ODT/PPTX files and parses them
 tests/stub/                  desktop XmlPullParser stand-in (kxml2)
@@ -162,6 +172,8 @@ tests/stub/                  desktop XmlPullParser stand-in (kxml2)
 - Charts, tables, SmartArt, theme colour inheritance, gradients and shadows are not rendered.
 - Text in ungrouped shapes without an explicit position, and shapes inside groups nested more than one level, may not appear.
 - Most business slides work fine, but highly designed decks may differ from the original.
+- A deck is capped at 800 slides and about 12 MB of generated HTML; past that the
+  remaining slides are reported as omitted instead of exhausting memory.
 
 **XLSX**
 - Shows cell values and the common date and `0.00` number formats. Formulas are not evaluated; unusual custom formats may still show the stored number.
@@ -170,6 +182,13 @@ tests/stub/                  desktop XmlPullParser stand-in (kxml2)
 **General**
 - PDF pages can't be searched. Only formats with a text layer can.
 - Only the first 12 MB of a plain-text file is loaded.
+- Pinch-zoom on a PDF re-renders the page at the new width, up to 2048 px, so text
+  stays sharp; pages above that width are drawn at the cap.
+- The cache copy is capped at 512 MB; decompressed document pictures are capped at
+  32 MB each and 96 MB per document. A file over those limits is refused or partially
+  shown with a note rather than filling the phone.
+- Unpacked media must be an image type; other parts of a package are never written next
+  to the page.
 
 ## How it was built
 

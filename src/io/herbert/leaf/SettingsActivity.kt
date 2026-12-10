@@ -1,16 +1,13 @@
 package io.herbert.leaf
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.res.ColorStateList
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.text.TextUtils
-import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -52,36 +49,7 @@ class SettingsActivity : Activity() {
             setBackgroundColor(Ui.bg(dark))
         }
 
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(d(4), 0, d(4), 0)
-        }
-
-        val back = TextView(this).apply {
-            text = "\u2039"
-            textSize = 30f
-            gravity = Gravity.CENTER
-            setTextColor(Ui.text(dark))
-            isClickable = true
-            setOnClickListener { finish() }
-            contentDescription = "Back"
-        }
-
-        val title = TextView(this).apply {
-            text = "Settings"
-            textSize = 17f
-            gravity = Gravity.CENTER
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
-            setTextColor(Ui.text(dark))
-            typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
-        }
-
-        // The empty view opposite the back arrow keeps the title in the bar's centre.
-        topBar.addView(back, LinearLayout.LayoutParams(d(48), MATCH_PARENT))
-        topBar.addView(title, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f))
-        topBar.addView(View(this), LinearLayout.LayoutParams(d(48), MATCH_PARENT))
+        val topBar = TopBar(this, dark, "Settings", { finish() })
 
         val column = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -134,10 +102,8 @@ class SettingsActivity : Activity() {
 
     // ---- building blocks ---------------------------------------------------------
 
-    private fun cardColor(): Int = if (dark) 0xFF161A1D.toInt() else 0xFFFFFFFF.toInt()
-
-    private fun cardBackground(): GradientDrawable = Ui.round(cardColor(), 26f, this).apply {
-        setStroke(maxOf(1, d(1)), if (dark) 0x14FFFFFF else 0x0F000000)
+    private fun cardBackground(): GradientDrawable = Ui.round(Ui.surface(dark), 26f, this).apply {
+        setStroke(maxOf(1, d(1)), Ui.outline(dark))
     }
 
     private fun sectionHeader(text: String): TextView =
@@ -167,7 +133,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun divider(): View = View(this).apply {
-        setBackgroundColor(if (dark) 0x14FFFFFF else 0x0F000000)
+        setBackgroundColor(Ui.outline(dark))
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, maxOf(1, d(1))).apply {
             setMargins(d(18), 0, 0, 0)
         }
@@ -176,14 +142,12 @@ class SettingsActivity : Activity() {
     @Suppress("DEPRECATION")
     private fun tap(view: View, onClick: () -> Unit) {
         view.isClickable = true
+        view.isFocusable = true
+        view.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
         // The platform drawable has a mask, so the ripple stays inside the tapped row
-        // instead of spreading over the rest of the card.
-        val ctx = Ui.chromeContext(this, dark)
-        val out = TypedValue()
-        if (ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, out, true)) {
-            // Foreground keeps the pill's own card background underneath the ripple.
-            view.foreground = ctx.getDrawable(out.resourceId)
-        }
+        // instead of spreading over the rest of the card. As a foreground it also
+        // keeps the pill's own card background underneath the ripple.
+        view.foreground = Ui.selectableItemBackground(this, dark)
         view.setOnClickListener { onClick() }
     }
 
@@ -280,6 +244,7 @@ class SettingsActivity : Activity() {
         val line = row("Keep screen on")
         val toggle = Switch(this).apply {
             isChecked = Prefs.keepAwake(this@SettingsActivity)
+            contentDescription = "Keep screen on"
             val on = Ui.accent(dark)
             val off = Ui.dim(dark)
             thumbTintList = ColorStateList(
@@ -336,8 +301,7 @@ class SettingsActivity : Activity() {
 
     private fun chooseTheme() {
         val labels = arrayOf("Follow system", "Light", "Dark")
-        val dlg = Ui.dialogContext(this, dark)
-        AlertDialog.Builder(dlg, Ui.dialogTheme(dark))
+        Ui.dialogBuilder(this, dark)
             .setTitle("Theme")
             .setSingleChoiceItems(labels, Prefs.theme(this)) { dialog, which ->
                 Prefs.setTheme(this, which)
@@ -352,6 +316,8 @@ class SettingsActivity : Activity() {
 
     // ---- storage -----------------------------------------------------------------
 
+    // "epub" is legacy: nothing writes it now, but clearing it removes leftovers from
+    // builds that could still open EPUBs.
     private val cacheDirs = arrayOf("docs", "docx", "odt", "slides", "epub")
 
     private fun cacheBytes(): Long =
@@ -394,8 +360,7 @@ class SettingsActivity : Activity() {
             Toast.makeText(this, "Nothing cached", Toast.LENGTH_SHORT).show()
             return
         }
-        val dlg = Ui.dialogContext(this, dark)
-        AlertDialog.Builder(dlg, Ui.dialogTheme(dark))
+        Ui.dialogBuilder(this, dark)
             .setTitle("Clear cached files?")
             .setMessage(
                 "Frees ${size(bytes)}. Cached copies let recent files open even when the " +
@@ -417,7 +382,13 @@ class SettingsActivity : Activity() {
     // ---- about -------------------------------------------------------------------
 
     private fun versionName(): String = try {
-        packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        val info = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            packageManager.getPackageInfo(packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+        } else {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(packageName, 0)
+        }
+        info.versionName ?: ""
     } catch (_: Exception) {
         ""
     }

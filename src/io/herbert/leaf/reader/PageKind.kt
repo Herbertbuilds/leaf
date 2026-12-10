@@ -8,11 +8,8 @@ import io.herbert.leaf.core.Html
  */
 enum class PageKind {
 
-    /** Prose that follows the app theme: EPUB, Markdown, spreadsheets. */
+    /** Prose that follows the app theme: Markdown, CSV, spreadsheets. */
     TEXT,
-
-    /** A white page, nothing else: used for bare conversions. */
-    PAPER,
 
     /** A word-processor page: white, plus the document layout rules. */
     DOC,

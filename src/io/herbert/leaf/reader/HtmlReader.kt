@@ -1,7 +1,11 @@
 package io.herbert.leaf.reader
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
@@ -12,15 +16,17 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import io.herbert.leaf.Reader
 import io.herbert.leaf.SearchSink
 import io.herbert.leaf.Ui
 import io.herbert.leaf.format.Chapter
 import java.io.File
+import kotlin.math.roundToInt
 
 /**
- * Everything that is naturally HTML: EPUB chapters, Word/ODT conversions, spreadsheets
- * as grids, slide decks. One WebView with JavaScript off, our own stylesheet, and a
+ * Everything that is naturally HTML: Word/ODT conversions, spreadsheets as grids,
+ * slide decks. One WebView with JavaScript off, our own stylesheet, and a
  * chapter strip when the document has sections. Search uses WebView's native find, so
  * hits are highlighted and scrolled to exactly, with no JavaScript involved.
  */
@@ -54,10 +60,21 @@ class HtmlReader(
         web.isVerticalScrollBarEnabled = true
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                val target = request?.url?.toString() ?: return true
-                if (target.startsWith("#")) return false
-                val current = web.url ?: return true
-                return target.substringBefore('#') != current.substringBefore('#')
+                val target = request?.url ?: return true
+                val scheme = target.scheme?.lowercase() ?: return true
+                // In-page anchors and the current page keep working.
+                if (target.toString().startsWith("#")) return false
+                val current = web.url
+                if (current != null && target.toString().substringBefore('#') ==
+                    current.substringBefore('#')
+                ) {
+                    return false
+                }
+                if (scheme == "http" || scheme == "https" || scheme == "mailto") {
+                    openExternally(target)
+                }
+                // Everything else (content, file, intent) stays inside the reader.
+                return true
             }
 
             /**
@@ -65,25 +82,17 @@ class HtmlReader(
              * WebView needs file access to draw them. Only the flat media files Leaf
              * itself unpacked may load; every other request (remote images, content or
              * arbitrary file paths a document tries to point at) is answered empty.
+             * Unknown schemes are denied too: the default is nothing, not everything.
              */
             override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
-                val url = request?.url ?: return null
-                val scheme = url.scheme?.lowercase()
-                // The page itself is loaded from the media directory; never gate that.
-                if (request.isForMainFrame) return null
-                // Remote fetches never happen: the app has no INTERNET permission, and
-                // this drops them a layer earlier so a document's remote images load
-                // nothing. Local media (file://) is allowed only for the flat image
-                // names Leaf unpacked; other local files a document might point at are
-                // blocked. Everything else (the document itself) loads normally.
-                return when {
-                    scheme == "http" || scheme == "https" -> WebResourceResponse(null, null, null)
-                    scheme == "file" -> {
-                        val name = url.lastPathSegment ?: return WebResourceResponse(null, null, null)
-                        if (HtmlSafety.isLocalMediaSrc(name)) null else WebResourceResponse(null, null, null)
-                    }
-                    else -> null
-                }
+                val url = request?.url ?: return deny()
+                val allowed = HtmlSafety.allowsRequest(
+                    isMainFrame = request.isForMainFrame,
+                    scheme = url.scheme,
+                    name = url.lastPathSegment,
+                    rawUrl = url.toString(),
+                )
+                return if (allowed) null else deny()
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -112,8 +121,8 @@ class HtmlReader(
             setBackgroundColor(Ui.surface(dark))
             setPadding(Ui.dp(ctx, 8), 0, Ui.dp(ctx, 8), 0)
         }
-        val prev = navButton("\u2039") { jump(-1) }
-        val next = navButton("\u203a") { jump(1) }
+        val prev = navButton("\u2039", "Previous chapter") { jump(-1) }
+        val next = navButton("\u203a", "Next chapter") { jump(1) }
         val mid = TextView(ctx).apply {
             textSize = 12f
             gravity = Gravity.CENTER
@@ -126,13 +135,15 @@ class HtmlReader(
         bar = strip
     }
 
-    private fun navButton(text: String, onClick: () -> Unit): TextView =
+    private fun navButton(text: String, label: String, onClick: () -> Unit): TextView =
         TextView(ctx).apply {
             this.text = text
             textSize = 22f
             gravity = Gravity.CENTER
             setTextColor(Ui.text(dark))
             isClickable = true
+            isFocusable = true
+            contentDescription = label
             setOnClickListener { onClick() }
         }
 
@@ -140,6 +151,7 @@ class HtmlReader(
         val next = (index + delta).coerceIn(0, chapters.size - 1)
         if (next == index) return
         index = next
+        pendingScroll = -1
         load()
         web.scrollTo(0, 0)
     }
@@ -182,6 +194,7 @@ class HtmlReader(
     override fun goToContents(index: Int) {
         if (index !in chapters.indices) return
         this.index = index
+        pendingScroll = -1
         load()
         web.scrollTo(0, 0)
     }
@@ -241,12 +254,34 @@ class HtmlReader(
 
     override fun position(): Int = index
 
-    override fun restorePosition(pos: Int) {
+    override fun positionOffset(): Int = if (pendingScroll >= 0) pendingScroll else web.scrollY
+
+    override fun restorePosition(pos: Int, offset: Int) {
         val next = pos.coerceIn(0, chapters.size - 1)
+        pendingScroll = offset
         if (next != index) {
             index = next
             load()
             web.scrollTo(0, 0)
+        } else if (offset > 0) {
+            // Already on the chapter: the page may be laid out, so scroll now as well as
+            // on the next onPageFinished.
+            web.scrollTo(0, offset)
+        }
+    }
+
+    private fun deny(): WebResourceResponse = WebResourceResponse(null, null, null)
+
+    /** User-tapped links leave the reader; documents themselves never navigate the app. */
+    private fun openExternally(uri: Uri) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, uri)
+            if (ctx !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ctx.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(ctx, "No app can open this link", Toast.LENGTH_SHORT).show()
+        } catch (_: Throwable) {
+            Toast.makeText(ctx, "No app can open this link", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -254,15 +289,30 @@ class HtmlReader(
     private fun applyWebSettings(web: WebView) {
         web.settings.apply {
             javaScriptEnabled = false
+            javaScriptCanOpenWindowsAutomatically = false
             allowFileAccess = true
             allowContentAccess = false
-            allowFileAccessFromFileURLs = true
+            // Pictures are fetched from the page's own media directory only. Scripts are
+            // off, so cross-file access would only matter to a script that cannot run; it
+            // is still turned off, and the request gate below is the real fence.
+            allowFileAccessFromFileURLs = false
             allowUniversalAccessFromFileURLs = false
+            blockNetworkLoads = true
             loadsImagesAutomatically = true
             builtInZoomControls = deck
             setSupportZoom(deck)
             displayZoomControls = false
-            textZoom = 100
+            setSupportMultipleWindows(false)
+            databaseEnabled = false
+            domStorageEnabled = false
+            // CSS px are density-independent, like dp; TextView sizes are in sp. Match
+            // the system font scale so "Bigger text" steps the same in every format.
+            val metrics = ctx.resources.displayMetrics
+            textZoom = if (metrics.density > 0f) {
+                (metrics.scaledDensity / metrics.density * 100f).roundToInt().coerceIn(50, 200)
+            } else {
+                100
+            }
             defaultTextEncodingName = "utf-8"
         }
     }

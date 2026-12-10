@@ -60,6 +60,12 @@ interface Reader {
     /** Current reading position in reader-local units (page, chapter or chunk index). */
     fun position(): Int = 0
 
-    /** Restores a position previously reported by [position]. */
-    fun restorePosition(pos: Int) {}
+    /**
+     * How far into the current page/chapter/chunk the reader is, in pixels. Zero for
+     * PDFs, where the page is the whole position.
+     */
+    fun positionOffset(): Int = 0
+
+    /** Restores a position previously reported by [position], including [offset]. */
+    fun restorePosition(pos: Int, offset: Int = 0) {}
 }

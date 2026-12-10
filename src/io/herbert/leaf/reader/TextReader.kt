@@ -137,9 +137,16 @@ class TextReader(
 
     override fun position(): Int = list.firstVisiblePosition
 
-    override fun restorePosition(pos: Int) {
+    override fun positionOffset(): Int =
+        if (list.childCount > 0) list.getChildAt(0).top else 0
+
+    override fun restorePosition(pos: Int, offset: Int) {
         val p = pos.coerceIn(0, (adapter.count - 1).coerceAtLeast(0))
-        list.setSelection(p)
+        if (offset != 0) {
+            list.setSelectionFromTop(p, offset)
+        } else {
+            list.setSelection(p)
+        }
     }
 
     private fun showHit() {
