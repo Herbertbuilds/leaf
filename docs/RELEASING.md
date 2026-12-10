@@ -8,7 +8,8 @@ the APK.
    Kotlin-metadata error.
 3. `./smoke.sh` with a phone attached — opens a file through the real picker and
    fails if the app crashes. CI also boots an API 30 emulator and opens a text file
-   through the document provider on every push.
+   through the document provider; that job runs on demand (`workflow_dispatch`), because
+   the hosted runners have no nested virtualisation.
 4. Bump `android:versionCode` (must increase) and `android:versionName` in
    `AndroidManifest.xml`; the APK name follows the version name.
 5. `git tag vX.Y.Z` on the green commit, then `./build.sh`.
