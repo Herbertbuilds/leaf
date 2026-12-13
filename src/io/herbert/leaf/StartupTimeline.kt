@@ -6,27 +6,27 @@ package io.herbert.leaf
  *
  * | window | what |
  * |---|---|
- * |   0–330 | leaf outline, stem to tip |
- * | 240–470 | centre vein |
- * | 400–640 | wordmark |
- * | 560–700 | one soft pulse on the leaf |
- * | 680–850 | whole overlay fades out |
+ * |    0–460 | leaf outline, stem to tip |
+ * |  340–660 | centre vein |
+ * |  560–900 | wordmark |
+ * |  780–980 | one soft pulse on the leaf |
+ * | 950–1200 | whole overlay fades out |
  */
 object StartupTimeline {
 
-    const val TOTAL: Long = 850
+    const val TOTAL: Long = 1200
     const val SKIP_FADE: Long = 120
 
     private const val OUTLINE_START = 0L
-    private const val OUTLINE_END = 330L
-    private const val VEIN_START = 240L
-    private const val VEIN_END = 470L
-    private const val WORD_START = 400L
-    private const val WORD_END = 640L
-    private const val PULSE_START = 560L
-    private const val PULSE_END = 700L
-    private const val FADE_START = 680L
-    private const val FADE_END = 850L
+    private const val OUTLINE_END = 460L
+    private const val VEIN_START = 340L
+    private const val VEIN_END = 660L
+    private const val WORD_START = 560L
+    private const val WORD_END = 900L
+    private const val PULSE_START = 780L
+    private const val PULSE_END = 980L
+    private const val FADE_START = 950L
+    private const val FADE_END = 1200L
 
     /** How much of the leaf outline is drawn: 0 = nothing, 1 = complete. */
     fun outline(elapsed: Long): Float =

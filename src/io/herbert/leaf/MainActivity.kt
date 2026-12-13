@@ -4,6 +4,7 @@ import android.app.Activity
 import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.drawable.ColorDrawable
 
 import android.net.Uri
 import android.os.Bundle
@@ -39,6 +40,10 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         dark = Prefs.dark(this)
         Ui.systemBars(this, dark)
+        // LeafTheme's window background is the dark one; a light-theme window should be
+        // light behind its content too, so the intro and the home screen agree from the
+        // first painted frame.
+        window.setBackgroundDrawable(ColorDrawable(Ui.bg(dark)))
         build(savedInstanceState == null)
         // Cached copies and unpacked media outlive the recent list; trim them once the
         // screen is up, off the main thread.

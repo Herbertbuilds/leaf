@@ -64,6 +64,7 @@ class StartupView(ctx: Context, private val dark: Boolean) : View(ctx) {
 
     private var started = false
     private var finished = false
+    private var skipping = false
     private var onDone: (() -> Unit)? = null
     private var startMs = 0L
 
@@ -93,7 +94,8 @@ class StartupView(ctx: Context, private val dark: Boolean) : View(ctx) {
 
     /** Jump to the fade-out; used when the surface is tapped. */
     fun skip() {
-        if (!started || finished) return
+        if (!started || finished || skipping) return
+        skipping = true
         animator.removeAllListeners()
         animator.cancel()
         animate().alpha(0f).setDuration(StartupTimeline.SKIP_FADE).withEndAction { complete() }
