@@ -301,16 +301,15 @@ class SettingsActivity : Activity() {
 
     private fun chooseTheme() {
         val labels = arrayOf("Follow system", "Light", "Dark")
-        Ui.dialogBuilder(this, dark)
-            .setTitle("Theme")
-            .setSingleChoiceItems(labels, Prefs.theme(this)) { dialog, which ->
+        CardDialog(this, dark)
+            .title("Theme")
+            .items(labels.toList(), selected = Prefs.theme(this)) { which ->
                 Prefs.setTheme(this, which)
-                dialog.dismiss()
                 // Re-read the palette and redraw this screen immediately; home and the
                 // reader notice the change themselves when they come back to the front.
                 recreate()
             }
-            .setNegativeButton("Cancel", null)
+            .negative("Cancel") {}
             .show()
     }
 
@@ -360,14 +359,14 @@ class SettingsActivity : Activity() {
             Toast.makeText(this, "Nothing cached", Toast.LENGTH_SHORT).show()
             return
         }
-        Ui.dialogBuilder(this, dark)
-            .setTitle("Clear cached files?")
-            .setMessage(
+        CardDialog(this, dark)
+            .title("Clear cached files?")
+            .message(
                 "Frees ${size(bytes)}. Cached copies let recent files open even when the " +
                     "original is gone; they are made again the next time you open a file." +
                     if (keepDoc != null) " The document you have open stays cached." else ""
             )
-            .setPositiveButton("Clear") { _, _ ->
+            .positive("Clear") {
                 for (name in cacheDirs) deleteCache(File(cacheDir, name))
                 cacheValue.text = size(cacheBytes())
                 // The reader re-reads its open document when the cache it was using
@@ -375,7 +374,7 @@ class SettingsActivity : Activity() {
                 setResult(RESULT_OK, Intent().putExtra(EXTRA_CACHE_CLEARED, true))
                 Toast.makeText(this, "Cached files cleared", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Cancel", null)
+            .negative("Cancel") {}
             .show()
     }
 

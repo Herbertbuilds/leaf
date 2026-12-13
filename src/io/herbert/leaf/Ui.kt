@@ -1,20 +1,25 @@
 package io.herbert.leaf
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Typeface
 import android.content.res.ColorStateList
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.os.Build
 import android.util.TypedValue
 import android.view.ContextThemeWrapper
+import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowInsets
 import android.view.WindowInsetsController
+import android.widget.LinearLayout
+import android.widget.PopupWindow
 import android.widget.TextView
 
 /** Palette and the handful of view factories the two activities share. */
@@ -63,33 +68,97 @@ object Ui {
         return Math.round(v * ctx.resources.displayMetrics.density)
     }
 
-    /**
-     * Dialog and popup colours come from the window theme, not from the colours this app
-     * paints by hand. The activity theme is Material (dark), so a light-theme reader would
-     * otherwise still get dark dialogs; these wrappers pick the matching platform theme.
-     */
-    fun dialogTheme(dark: Boolean): Int =
-        if (dark) android.R.style.Theme_Material_Dialog_Alert
-        else android.R.style.Theme_Material_Light_Dialog_Alert
-
-    fun dialogContext(ctx: Context, dark: Boolean): Context =
-        ContextThemeWrapper(ctx, dialogTheme(dark))
-
-    /**
-     * The one way dialogs are built: themed context plus the matching platform
-     * Material dialog theme, so a light reader never gets a dark dialog (or the
-     * other way round). Platform M3 dialog themes need a library this app
-     * deliberately does not ship; the themed M2 platform dialog is the closest
-     * zero-dependency equivalent.
-     */
-    fun dialogBuilder(ctx: Context, dark: Boolean): AlertDialog.Builder {
-        bind(ctx)
-        return AlertDialog.Builder(dialogContext(ctx, dark), dialogTheme(dark))
-    }
-
-    /** For widgets the platform styles itself, such as a PopupMenu's item list. */
+    /** Theme used to resolve platform ripple and selection drawables for a palette. */
     fun chromeContext(ctx: Context, dark: Boolean): Context =
         ContextThemeWrapper(ctx, if (dark) android.R.style.Theme_Material else android.R.style.Theme_Material_Light)
+
+    /**
+     * The app's own dropdown: a rounded surface panel with a hairline outline, indented
+     * rows and a ripple that stays inside the corners. The platform PopupMenu is left
+     * stock by the framework theme, which reads as a grey Android slab next to Leaf's
+     * warm palette.
+     *
+     * Returns the popup so the caller can dismiss it when the screen goes away.
+     */
+    fun menuPopup(
+        ctx: Context,
+        anchor: View,
+        dark: Boolean,
+        items: List<Pair<Int, String>>,
+        onPick: (Int) -> Unit,
+    ): PopupWindow {
+        bind(ctx)
+        val panel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            background = menuPanel(ctx, dark)
+            setPadding(dp(ctx, 4), dp(ctx, 6), dp(ctx, 4), dp(ctx, 6))
+        }
+        val popup = PopupWindow(panel, WRAP_CONTENT, WRAP_CONTENT).apply {
+            isOutsideTouchable = true
+            isFocusable = true
+            // Needed for outside taps and for the window shadow to be drawn.
+            setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            elevation = dp(ctx, 12).toFloat()
+        }
+        for ((id, label) in items) {
+            panel.addView(TextView(ctx).apply {
+                text = label
+                textSize = 15f
+                gravity = Gravity.CENTER_VERTICAL
+                setTextColor(text(dark))
+                setPadding(dp(ctx, 14), dp(ctx, 13), dp(ctx, 14), dp(ctx, 13))
+                foreground = rowRipple(ctx, dark)
+                minWidth = dp(ctx, 176)
+                isClickable = true
+                isFocusable = true
+                setOnClickListener {
+                    popup.dismiss()
+                    onPick(id)
+                }
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }
+        // Measure once so the panel's right edge can sit under the anchor's right edge.
+        panel.measure(
+            View.MeasureSpec.makeMeasureSpec(dp(ctx, 300), View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED),
+        )
+        popup.width = panel.measuredWidth
+        // Right-align to the anchor, but keep a margin from the screen edges: the menu
+        // button itself sits a few dp from the side, and a panel flush with it looks cut.
+        val margin = dp(ctx, 8)
+        val width = ctx.resources.displayMetrics.widthPixels
+        val loc = IntArray(2)
+        anchor.getLocationOnScreen(loc)
+        var xoff = anchor.width - popup.width
+        val overhang = loc[0] + anchor.width - (width - margin)
+        if (overhang > 0) xoff -= overhang
+        val left = loc[0] + xoff
+        if (left < margin) xoff += margin - left
+        popup.showAsDropDown(anchor, xoff, dp(ctx, 4))
+        return popup
+    }
+
+    /** Filled, rounded panel with the same 1 dp hairline the settings cards use. */
+    private fun menuPanel(ctx: Context, dark: Boolean): Drawable {
+        val fill = round(surface(dark), 14f, ctx)
+        val stroke = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(Color.TRANSPARENT)
+            cornerRadius = dp(ctx, 14).toFloat()
+            setStroke(maxOf(1, dp(ctx, 1)), outline(dark))
+        }
+        return LayerDrawable(arrayOf(fill, stroke))
+    }
+
+    /** A ripple clipped to rounded corners, with no fill of its own. */
+    fun rowRipple(ctx: Context, dark: Boolean): Drawable {
+        val mask = GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            setColor(Color.WHITE)
+            cornerRadius = dp(ctx, 10).toFloat()
+        }
+        return RippleDrawable(ColorStateList.valueOf(rippleColor(ctx, dark)), null, mask)
+    }
 
     /** Background behind the current text-search hit. Kept muted so the text stays readable. */
     fun hitBg(dark: Boolean) =

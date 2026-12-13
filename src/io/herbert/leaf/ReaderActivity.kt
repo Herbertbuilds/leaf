@@ -1,12 +1,10 @@
 package io.herbert.leaf
 
 import android.app.Activity
-import android.app.AlertDialog
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.os.Build
-import android.text.InputType
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -15,10 +13,9 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.WindowManager
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
-import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.PopupMenu
+import android.widget.PopupWindow
 import android.widget.TextView
 import io.herbert.leaf.core.Chunker
 import io.herbert.leaf.reader.HtmlReader
@@ -38,6 +35,7 @@ class ReaderActivity : Activity() {
     private lateinit var topBar: TopBar
     private val titleView: TextView get() = topBar.titleView
     private lateinit var menuView: TextView
+    private var menuPopup: PopupWindow? = null
 
     private var reader: Reader? = null
     private var dark = true
@@ -320,24 +318,24 @@ class ReaderActivity : Activity() {
 
     private fun showMenu() {
         val r = reader
-        // The activity theme is Material (dark); a light-theme reader needs a light menu.
-        val menu = PopupMenu(Ui.chromeContext(this, dark), menuView)
+        val items = ArrayList<Pair<Int, String>>()
         if (r != null) {
             // Search lives here rather than in the toolbar: one icon fewer, and it is
             // the first thing in the menu because it is the thing people reach for.
-            if (r.searchable) menu.menu.add(0, 7, 0, "Search")
+            if (r.searchable) items.add(7 to "Search")
             if (r.textScalable) {
-                menu.menu.add(0, 1, 1, "Bigger text")
-                menu.menu.add(0, 2, 2, "Smaller text")
+                items.add(1 to "Bigger text")
+                items.add(2 to "Smaller text")
             }
             val contents = r.contents()
-            if (!contents.isNullOrEmpty() && contents.size > 1) menu.menu.add(0, 4, 4, "Contents")
-            if (r.pager && r.pageCount > 1) menu.menu.add(0, 5, 5, "Go to page\u2026")
+            if (!contents.isNullOrEmpty() && contents.size > 1) items.add(4 to "Contents")
+            if (r.pager && r.pageCount > 1) items.add(5 to "Go to page\u2026")
         }
-        menu.menu.add(0, 8, 6, "Settings")
-        menu.menu.add(0, 6, 7, "File info")
-        menu.setOnMenuItemClickListener { item ->
-            when (item.itemId) {
+        items.add(8 to "Settings")
+        items.add(6 to "File info")
+        menuPopup?.dismiss()
+        menuPopup = Ui.menuPopup(this, menuView, dark, items) { id ->
+            when (id) {
                 1 -> changeText(1)
                 2 -> changeText(-1)
                 4 -> showContents()
@@ -346,9 +344,7 @@ class ReaderActivity : Activity() {
                 7 -> openSearch()
                 8 -> openSettings()
             }
-            true
         }
-        menu.show()
     }
 
     private fun changeText(delta: Int) {
@@ -382,31 +378,26 @@ class ReaderActivity : Activity() {
 
     private fun showContents() {
         val titles = reader?.contents() ?: return
-        Ui.dialogBuilder(this, dark)
-            .setTitle("Contents")
-            .setItems(titles.toTypedArray()) { _, which -> reader?.goToContents(which) }
-            .setNegativeButton("Close", null)
+        CardDialog(this, dark)
+            .title("Contents")
+            .items(titles) { which -> reader?.goToContents(which) }
+            .negative("Close") {}
             .show()
     }
 
     private fun askPage() {
         val r = reader ?: return
-        // Build the field with the dialog's theme so its text colour matches the dialog.
-        val dlg = Ui.dialogContext(this, dark)
-        val field = EditText(dlg).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
-            hint = "1 \u2013 ${r.pageCount}"
-            setText((r.currentPage + 1).toString())
-            setSelectAllOnFocus(true)
-        }
-        AlertDialog.Builder(dlg, Ui.dialogTheme(dark))
-            .setTitle("Go to page")
-            .setView(field)
-            .setPositiveButton("Go") { _, _ ->
-                val n = field.text.toString().toIntOrNull() ?: return@setPositiveButton
-                r.goToPage(n - 1)
+        val dialog = CardDialog(this, dark).title("Go to page")
+        val field = dialog.input(
+            initial = (r.currentPage + 1).toString(),
+            hint = "1 \u2013 ${r.pageCount}",
+            numeric = true,
+        )
+        dialog
+            .positive("Go") {
+                field.text.toString().toIntOrNull()?.let { n -> r.goToPage(n - 1) }
             }
-            .setNegativeButton("Cancel", null)
+            .negative("Cancel") {}
             .show()
     }
 
@@ -418,10 +409,10 @@ class ReaderActivity : Activity() {
             append("Pages: ").append(reader?.pageCount?.takeIf { it > 0 } ?: "\u2014").append('\n')
             if (docPath.isNotEmpty()) append("Cached copy: ").append(docPath)
         }
-        Ui.dialogBuilder(this, dark)
-            .setTitle("File info")
-            .setMessage(message)
-            .setPositiveButton("OK", null)
+        CardDialog(this, dark)
+            .title("File info")
+            .message(message)
+            .positive("OK") {}
             .show()
     }
 
@@ -468,6 +459,7 @@ class ReaderActivity : Activity() {
     override fun onDestroy() {
         destroyed = true
         generation++
+        menuPopup?.dismiss()
         super.onDestroy()
         releaseReader()
         io.shutdownNow()

@@ -5,7 +5,6 @@ import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.drawable.ColorDrawable
-
 import android.net.Uri
 import android.os.Bundle
 import android.view.Gravity
@@ -273,10 +272,10 @@ class MainActivity : Activity() {
                     .putExtra(ReaderActivity.EXTRA_NAME, recent.name)
             )
         } catch (t: Throwable) {
-            Ui.dialogBuilder(this, dark)
-                .setTitle("Cannot open")
-                .setMessage("${recent.name}\n\nLeaf could not start the reader for this file.\n\nRemove it from the list and pick it again.")
-                .setPositiveButton("OK", null)
+            CardDialog(this, dark)
+                .title("Cannot open")
+                .message("${recent.name}\n\nLeaf could not start the reader for this file.\n\nRemove it from the list and pick it again.")
+                .positive("OK") {}
                 .show()
         }
     }
@@ -284,31 +283,31 @@ class MainActivity : Activity() {
     private fun confirmClearAll() {
         if (items.isEmpty()) return
         val count = items.size
-        Ui.dialogBuilder(this, dark)
-            .setTitle("Clear all recents?")
-            .setMessage(
+        CardDialog(this, dark)
+            .title("Clear all recents?")
+            .message(
                 if (count == 1) "The one file on this list is removed.\n\nThe file itself is not deleted."
                 else "These $count files are removed from the list.\n\nThe files themselves are not deleted."
             )
-            .setPositiveButton("Clear all") { _, _ ->
+            .positive("Clear all") {
                 Docs.clearRecents(this)
                 refresh()
                 Toast.makeText(this, "Recents cleared", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Cancel", null)
+            .negative("Cancel") {}
             .show()
     }
 
     private fun confirmForget(position: Int) {
         val recent = items.getOrNull(position) ?: return
-        Ui.dialogBuilder(this, dark)
-            .setTitle("Remove from recents?")
-            .setMessage(recent.name)
-            .setPositiveButton("Remove") { _, _ ->
+        CardDialog(this, dark)
+            .title("Remove from recents?")
+            .message(recent.name)
+            .positive("Remove") {
                 Docs.forget(this, recent.uri)
                 refresh()
             }
-            .setNegativeButton("Cancel", null)
+            .negative("Cancel") {}
             .show()
     }
 
