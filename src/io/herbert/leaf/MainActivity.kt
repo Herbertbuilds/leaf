@@ -1,6 +1,7 @@
 package io.herbert.leaf
 
 import android.app.Activity
+import android.animation.ValueAnimator
 import android.content.ActivityNotFoundException
 import android.content.Intent
 
@@ -38,7 +39,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         dark = Prefs.dark(this)
         Ui.systemBars(this, dark)
-        build()
+        build(savedInstanceState == null)
         // Cached copies and unpacked media outlive the recent list; trim them once the
         // screen is up, off the main thread.
         Docs.pruneAsync(applicationContext)
@@ -46,7 +47,7 @@ class MainActivity : Activity() {
 
     private fun d(v: Int) = Ui.dp(this, v)
 
-    private fun build() {
+    private fun build(showIntro: Boolean) {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Ui.bg(dark))
@@ -177,8 +178,16 @@ class MainActivity : Activity() {
         root.addView(listHost, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         root.addView(footer, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        setContentView(root)
+        val host = FrameLayout(this)
+        host.addView(root, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        setContentView(host)
         Ui.insets(this, root)
+
+        if (StartupTimeline.shouldPlay(showIntro, ValueAnimator.areAnimatorsEnabled())) {
+            val intro = StartupView(this, dark)
+            host.addView(intro, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            intro.start { host.removeView(intro) }
+        }
     }
 
     override fun onResume() {

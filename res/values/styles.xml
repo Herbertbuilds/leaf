@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The platform dark theme, with one change: the window background is Leaf's own
+  background colour. The system splash and the first frame of any activity then
+  share the surface the app paints, so a cold start never flashes a lighter slab
+  before the home screen or the startup animation appears.
+-->
+<resources>
+    <style name="LeafTheme" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/leaf_background_dark</item>
+    </style>
+</resources>
