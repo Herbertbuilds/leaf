@@ -8,6 +8,7 @@ import io.herbert.leaf.core.Magic
 import io.herbert.leaf.core.Markdown
 import io.herbert.leaf.core.Rtf
 import io.herbert.leaf.core.TextCodec
+import io.herbert.leaf.reader.Paging
 
 /**
  * Desktop smoke test for the pure parsers. No Android classes here on purpose, so this
@@ -140,6 +141,17 @@ fun main() {
         }
     }
     check("random input never throws", fuzzOk)
+
+    println("pager page under the centre")
+    check("centre in the only page", Paging.pageAtCentre(intArrayOf(0), intArrayOf(1000), 500, 0) == 0)
+    check(
+        "centre in the second page",
+        Paging.pageAtCentre(intArrayOf(0, 900), intArrayOf(900, 1900), 950, 2) == 3,
+    )
+    check("centre on a boundary picks the lower page", Paging.pageAtCentre(intArrayOf(0, 900), intArrayOf(900, 1900), 900, 0) == 1)
+    check("centre past the last child keeps first", Paging.pageAtCentre(intArrayOf(0), intArrayOf(1000), 1200, 5) == 5)
+    check("no children", Paging.pageAtCentre(IntArray(0), IntArray(0), 500, 7) == 7)
+    check("ragged arrays do not throw", Paging.pageAtCentre(intArrayOf(0, 900), intArrayOf(900), 950, 0) == 0)
 
     println("startup timeline")
     check("outline idle at zero", StartupTimeline.outline(0) == 0f)

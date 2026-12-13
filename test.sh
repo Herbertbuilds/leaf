@@ -32,6 +32,7 @@ mkdir -p "$PROJ/build/test"
 	"$PROJ/src/io/herbert/leaf/core" "$PROJ/src/io/herbert/leaf/format" "$PROJ/src/io/herbert/leaf/Sniff.kt" \
 	"$PROJ/src/io/herbert/leaf/StartupTimeline.kt" \
 	"$PROJ/src/io/herbert/leaf/reader/HtmlSafety.kt" \
+	"$PROJ/src/io/herbert/leaf/reader/Paging.kt" \
 	-classpath "$KXML" -nowarn -d "$PROJ/build/test/smoke.jar"
 
 RUN_CP="$PROJ/build/test/smoke.jar:$KXML:$STDLIB"

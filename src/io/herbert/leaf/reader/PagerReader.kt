@@ -80,7 +80,7 @@ class PagerReader(
         list.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
             override fun onScrollStateChanged(view: android.widget.AbsListView, state: Int) = Unit
             override fun onScroll(view: android.widget.AbsListView, first: Int, visible: Int, total: Int) {
-                updateLabel(first)
+                updateLabel(visiblePage())
             }
         })
 
@@ -96,11 +96,28 @@ class PagerReader(
         if (!dragging) seek.progress = page.coerceIn(0, seek.max)
     }
 
+    /**
+     * The page being read, not merely the topmost row: a page taller than the viewport
+     * keeps the previous one visible above it, which used to leave the counter one page
+     * behind at the end of a document.
+     */
+    private fun visiblePage(): Int {
+        val count = list.childCount
+        val tops = IntArray(count)
+        val bottoms = IntArray(count)
+        for (i in 0 until count) {
+            val child = list.getChildAt(i)
+            tops[i] = child.top
+            bottoms[i] = child.bottom
+        }
+        return Paging.pageAtCentre(tops, bottoms, list.height / 2, list.firstVisiblePosition)
+    }
+
     override val view: View = list
     override val controls: View = bar
     override val pager: Boolean = true
     override val pageCount: Int = source.pageCount
-    override val currentPage: Int get() = list.firstVisiblePosition
+    override val currentPage: Int get() = visiblePage()
 
     override fun goToPage(index: Int) {
         val p = index.coerceIn(0, (source.pageCount - 1).coerceAtLeast(0))
