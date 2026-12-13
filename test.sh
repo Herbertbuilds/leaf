@@ -13,14 +13,14 @@ STDLIB="$TC/kotlinc/lib/kotlin-stdlib.jar"
 KXML="$PROJ/tests/lib/kxml2-2.3.0.jar"
 
 if [ -z "$JAVA_DIR" ] || [ ! -x "$KOTLINC" ]; then
-  echo "Toolchain missing. See README.md -> 'Building it yourself'." >&2
-  exit 1
+	echo "Toolchain missing. See README.md -> 'Building it yourself'." >&2
+	exit 1
 fi
 if [ ! -f "$KXML" ]; then
-  echo "Missing $KXML" >&2
-  echo "Fetch it with:" >&2
-  echo "  curl -L -o '$KXML' https://repo1.maven.org/maven2/net/sf/kxml/kxml2/2.3.0/kxml2-2.3.0.jar" >&2
-  exit 1
+	echo "Missing $KXML" >&2
+	echo "Fetch it with:" >&2
+	echo "  curl -L -o '$KXML' https://repo1.maven.org/maven2/net/sf/kxml/kxml2/2.3.0/kxml2-2.3.0.jar" >&2
+	exit 1
 fi
 
 export JAVA_HOME="$JAVA_DIR"
@@ -28,10 +28,11 @@ export PATH="$JAVA_DIR/bin:$PATH"
 
 mkdir -p "$PROJ/build/test"
 "$KOTLINC" \
-  "$PROJ/tests/Smoke.kt" "$PROJ/tests/Formats.kt" "$PROJ/tests/HtmlSafety.kt" "$PROJ/tests/FormatTable.kt" "$PROJ/tests/stub" \
-  "$PROJ/src/io/herbert/leaf/core" "$PROJ/src/io/herbert/leaf/format" "$PROJ/src/io/herbert/leaf/Sniff.kt" \
-  "$PROJ/src/io/herbert/leaf/reader/HtmlSafety.kt" \
-  -classpath "$KXML" -nowarn -d "$PROJ/build/test/smoke.jar"
+	"$PROJ/tests/Smoke.kt" "$PROJ/tests/Formats.kt" "$PROJ/tests/HtmlSafety.kt" "$PROJ/tests/FormatTable.kt" "$PROJ/tests/stub" \
+	"$PROJ/src/io/herbert/leaf/core" "$PROJ/src/io/herbert/leaf/format" "$PROJ/src/io/herbert/leaf/Sniff.kt" \
+	"$PROJ/src/io/herbert/leaf/StartupTimeline.kt" \
+	"$PROJ/src/io/herbert/leaf/reader/HtmlSafety.kt" \
+	-classpath "$KXML" -nowarn -d "$PROJ/build/test/smoke.jar"
 
 RUN_CP="$PROJ/build/test/smoke.jar:$KXML:$STDLIB"
 "$JAVA_DIR/bin/java" -cp "$RUN_CP" SmokeKt

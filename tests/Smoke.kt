@@ -1,3 +1,4 @@
+import io.herbert.leaf.StartupTimeline
 import io.herbert.leaf.core.Chunker
 import io.herbert.leaf.core.Csv
 import io.herbert.leaf.core.Finder
@@ -139,6 +140,26 @@ fun main() {
         }
     }
     check("random input never throws", fuzzOk)
+
+    println("startup timeline")
+    check("outline idle at zero", StartupTimeline.outline(0) == 0f)
+    check("outline halfway", StartupTimeline.outline(165) in 0.45f..0.55f)
+    check("outline complete", StartupTimeline.outline(400) == 1f)
+    check("outline clamps before start", StartupTimeline.outline(-20) == 0f)
+    check("vein starts later", StartupTimeline.vein(240) == 0f)
+    check("vein completes", StartupTimeline.vein(470) == 1f)
+    check("word waits", StartupTimeline.word(400) == 0f)
+    check("word completes", StartupTimeline.word(640) == 1f)
+    check("pulse rests", StartupTimeline.pulse(0) == 1f)
+    check("pulse peaks", StartupTimeline.pulse(630) in 1.03f..1.04f)
+    check("pulse returns", kotlin.math.abs(StartupTimeline.pulse(700) - 1f) < 0.001f)
+    check("overlay holds", StartupTimeline.overlayAlpha(680) == 1f)
+    check("overlay gone", StartupTimeline.overlayAlpha(850) == 0f)
+    check("not done early", !StartupTimeline.done(849))
+    check("done at total", StartupTimeline.done(850))
+    check("plays on fresh animated launch", StartupTimeline.shouldPlay(true, true))
+    check("skips on recreate", !StartupTimeline.shouldPlay(false, true))
+    check("skips with animations off", !StartupTimeline.shouldPlay(true, false))
 
     if (failures > 0) {
         println("\n$failures check(s) failed")
