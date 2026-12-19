@@ -134,6 +134,16 @@ curl -L -o tests/lib/kxml2-2.3.0.jar \
   https://repo1.maven.org/maven2/net/sf/kxml/kxml2/2.3.0/kxml2-2.3.0.jar
 ```
 
+### Benchmarks (manual)
+
+```bash
+./bench.sh    # desktop-JVM timings; not a device measurement or CI gate
+```
+
+`bench.sh` runs the pure parsers over synthetic inputs and prints best-of-reps
+milliseconds so changes can be compared on the same machine. It is manual: the
+numbers are desktop JVM timings, not a phone measurement, and CI does not run it.
+
 `build.sh` generates `leaf-release.keystore` on first run (alias `leaf`, password `leaf-leaf-leaf`) with `keytool`, or with `openssl` if the JDK's `keytool` is missing. Set `LEAF_KEYSTORE_PASS` to use a different password; `apksigner` reads it from the environment, not the command line.
 
 > [!IMPORTANT]
