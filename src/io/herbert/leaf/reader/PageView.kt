@@ -24,6 +24,10 @@ class PageView(context: Context) : View(context) {
     private var aspect = SQRT2
     private var bitmap: Bitmap? = null
     private var renderedAt = 0
+    private var pendingToken: Any? = null
+    private var pendingCallback: ((Bitmap?) -> Unit)? = null
+    private var pendingIndex = -1
+    private var pendingWidth = 0
 
     private var zoom = 1f
     private var panX = 0f
@@ -90,6 +94,7 @@ class PageView(context: Context) : View(context) {
     }
 
     fun bind(source: PageSource, cache: PageCache, index: Int) {
+        cancelPending()
         this.source = source
         this.cache = cache
         this.index = index
@@ -109,26 +114,65 @@ class PageView(context: Context) : View(context) {
         val w = width
         if (w <= 0) return
         val target = renderWidth()
-        if (bitmap != null && renderedAt == target) return
+        if (bitmap != null && renderedAt == target) {
+            cancelPending()
+            return
+        }
 
         val cached = c.peek(index, target)
         if (cached != null) {
+            cancelPending()
             bitmap = cached
             renderedAt = target
             invalidate()
             return
         }
         val want = index
-        c.request(want, target) { bmp ->
-            // A bitmap rendered for an old width or zoom would be drawn stretched; a
-            // newer request for this page has already replaced this one.
-            if (bmp != null && want == this.index && target == renderWidth()) {
-                bitmap = bmp
-                renderedAt = target
-                clampPan()
-                invalidate()
+        if (pendingCallback != null && pendingIndex == want && pendingWidth == target) return
+        cancelPending()
+        val token = Any()
+        pendingToken = token
+        pendingIndex = want
+        pendingWidth = target
+        val request: (Bitmap?) -> Unit = { bmp ->
+            if (pendingToken === token) {
+                pendingToken = null
+                pendingCallback = null
+                pendingIndex = -1
+                pendingWidth = 0
+                // A bitmap rendered for an old width or zoom would be drawn stretched; a
+                // newer request for this page has already replaced this one.
+                if (bmp != null && want == this.index && target == renderWidth()) {
+                    bitmap = bmp
+                    renderedAt = target
+                    clampPan()
+                    invalidate()
+                }
             }
         }
+        pendingCallback = request
+        c.request(want, target, request)
+    }
+
+    private fun cancelPending() {
+        val cb = pendingCallback ?: return
+        val want = pendingIndex
+        val target = pendingWidth
+        pendingToken = null
+        pendingCallback = null
+        pendingIndex = -1
+        pendingWidth = 0
+        cache?.cancel(want, target, cb)
+    }
+
+    /** Drops any pending request and bitmap when the pager recycles this row. */
+    fun release() {
+        cancelPending()
+        bitmap = null
+        renderedAt = 0
+        cache = null
+        source = null
+        invalidate()
     }
 
     /** The page is rendered at screen width, and again larger once the user zooms in. */

@@ -83,6 +83,9 @@ class PagerReader(
                 updateLabel(visiblePage())
             }
         })
+        list.setRecyclerListener { view ->
+            (view as? PageView)?.release()
+        }
 
         if (source.pageCount <= 0) {
             counter.text = "empty"
