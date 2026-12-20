@@ -126,6 +126,8 @@ fun main() {
     check("escape quotes", Html.esc("say \"hi\"") == "say &quot;hi&quot;")
     check("escape empty", Html.esc("") == "")
     check("escape plain unchanged", Html.esc("plain") == "plain")
+    val escPlain = "plain"
+    check("escape plain reuses input", Html.esc(escPlain) === escPlain)
     check("escape ampersand", Html.esc("&") == "&amp;")
     check("escape angle brackets", Html.esc("<a>") == "&lt;a&gt;")
     check("escape quote", Html.esc("a\"b") == "a&quot;b")
@@ -148,6 +150,7 @@ fun main() {
     val escCases = listOf(
         "", "plain", "&", "<a>", "a\"b", "&lt;", "a&b<c>d\"e", "&&<<>>\"\"", "<>&\"",
         escStart, escMiddle, escEnd,
+        "\u0000a\r\nb\uD83D\uDE00&c", "\uFFFF\"\uD800\uDC00<", "'&\r\n",
     )
     check("escape matches four replaces", escCases.all { Html.esc(it) == oldEsc(it) })
 

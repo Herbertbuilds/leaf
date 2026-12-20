@@ -4,6 +4,7 @@ package io.herbert.leaf.core
 object Html {
 
     fun esc(s: String): String {
+        val n = s.length
         var at = -1
         for (i in s.indices) {
             val c = s[i]
@@ -13,19 +14,28 @@ object Html {
             }
         }
         if (at < 0) return s
-        val sb = StringBuilder(s.length + s.length / 8 + 16)
-        sb.append(s, 0, at)
-        for (i in at until s.length) {
+        val sb = StringBuilder(n + n / 8 + 16)
+        var run = 0
+        while (at < n) {
+            if (run < at) sb.append(s, run, at)
             // Quotes matter in attribute contexts (Markdown links, image sources); in
             // text they render as the same characters.
-            when (val c = s[i]) {
+            when (s[at]) {
                 '&' -> sb.append("&amp;")
                 '<' -> sb.append("&lt;")
                 '>' -> sb.append("&gt;")
                 '"' -> sb.append("&quot;")
-                else -> sb.append(c)
+                else -> Unit
+            }
+            run = at + 1
+            at = run
+            while (at < n) {
+                val c = s[at]
+                if (c == '&' || c == '<' || c == '>' || c == '"') break
+                at++
             }
         }
+        if (run < n) sb.append(s, run, n)
         return sb.toString()
     }
 
