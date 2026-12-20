@@ -204,6 +204,8 @@ object Ooxml {
         var style = -1
         var value: String? = null
         var partial = false
+        var curLine: LinkedHashMap<Int, Cell>? = null
+        var curLineNo = -1
 
         try {
             z.getInputStream(entry).use { ins ->
@@ -248,14 +250,22 @@ object Ooxml {
                                         // A date or decimal style turns the stored number
                                         // into the text Excel would show; a plain cell keeps
                                         // the number as-is.
-                                        val shown = if (numeric && isNumber(text)) {
-                                            formatValue(text.trim(), style, styles)
+                                        val trimmed = text.trim()
+                                        val shown = if (numeric && isNumber(trimmed)) {
+                                            formatValue(trimmed, style, styles)
                                         } else {
                                             text
                                         }
                                         val isBold = style >= 0 && style < styles.isBold.size && styles.isBold[style]
-                                        rows.getOrPut(rowNo) { LinkedHashMap() }[col] =
-                                            Cell(shown, isNumber(shown), isBold)
+                                        val line = if (curLineNo == rowNo && curLine != null) {
+                                            curLine!!
+                                        } else {
+                                            rows.getOrPut(rowNo) { LinkedHashMap<Int, Cell>() }.also {
+                                                curLine = it
+                                                curLineNo = rowNo
+                                            }
+                                        }
+                                        line[col] = Cell(shown, isNumber(shown), isBold)
                                         if (col > maxCol) maxCol = col
                                         cellCount++
                                     }
