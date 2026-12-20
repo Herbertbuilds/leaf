@@ -17,8 +17,14 @@ object Xmls {
 
     /** Attribute lookup by local name, ignoring namespaces (w:val, opf:val, ...). */
     fun attr(xp: XmlPullParser, name: String): String? {
+        val n = name.length
         for (i in 0 until xp.attributeCount) {
-            if (xp.getAttributeName(i).substringAfter(':').equals(name, ignoreCase = true)) {
+            val attrName = xp.getAttributeName(i)
+            val colon = attrName.indexOf(':')
+            val start = if (colon >= 0) colon + 1 else 0
+            if (attrName.length - start == n &&
+                attrName.regionMatches(start, name, 0, n, ignoreCase = true)
+            ) {
                 return xp.getAttributeValue(i)
             }
         }

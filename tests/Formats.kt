@@ -7,6 +7,8 @@ import io.herbert.leaf.format.MediaBudget
 import io.herbert.leaf.format.Ooxml
 import io.herbert.leaf.format.Parts
 import io.herbert.leaf.format.Pptx
+import io.herbert.leaf.format.Xmls
+import org.xmlpull.v1.XmlPullParser
 import java.io.File
 import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
@@ -488,6 +490,29 @@ fun main() {
             "word_media_small.png")
         check("file-count budget enforced", Parts.extract(z, "word/media/small.png", dir, roomy) == null)
     }
+
+    // ---- XML attribute helpers ------------------------------------------------
+    println("xml")
+    fun startTag(xml: String): XmlPullParser {
+        val xp = Xmls.parser(xml.byteInputStream())
+        var ev = xp.eventType
+        while (ev != XmlPullParser.END_DOCUMENT && ev != XmlPullParser.START_TAG) ev = xp.next()
+        return xp
+    }
+    val nsAttrs = startTag(
+        """<r xmlns:w="w" xmlns:a="a" w:val="A" val="B" VAL="C" w:rsidR="D" a:b:val="E" w:author="Leaf"/>"""
+    )
+    check("xml attr prefixed local name", Xmls.attr(nsAttrs, "val") == "A")
+    check("xml attr unprefixed local name", Xmls.attr(nsAttrs, "val") != null)
+    check("xml attr ignores case", Xmls.attr(nsAttrs, "rSIDr") == "D")
+    check("xml attr strips only first prefix", Xmls.attr(nsAttrs, "b:val") == "E")
+    check("xml attr author", Xmls.attr(nsAttrs, "author") == "Leaf")
+    check("xml attr missing is null", Xmls.attr(nsAttrs, "missing") == null)
+    val prefixAttr = startTag("""<r xmlns:w="w" w:foo="1"/>""")
+    check("xml attr does not match prefix", Xmls.attr(prefixAttr, "w:foo") == null)
+    check("xml attr prefixed foo", Xmls.attr(prefixAttr, "foo") == "1")
+    val plainAttr = startTag("""<r val="x"/>""")
+    check("xml attr plain element", Xmls.attr(plainAttr, "val") == "x")
 
     // ---- supported format policy ---------------------------------------------
     println("supported formats")
