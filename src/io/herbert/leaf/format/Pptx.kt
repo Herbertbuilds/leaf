@@ -29,6 +29,9 @@ object Pptx {
     /** Largest single paragraph Leaf will build before flagging the deck as partial. */
     private const val MAX_PARA = 2 * 1024 * 1024
 
+    private val SLIDE_FILE = Regex("^ppt/slides/slide\\d+\\.xml$")
+    private val SLIDE_NUMBER = Regex("(\\d+)")
+
     private class Xfrm(val x: Int, val y: Int, val cx: Int, val cy: Int)
 
     /**
@@ -57,8 +60,8 @@ object Pptx {
     fun load(z: ZipFile, mediaDir: File): List<Chapter> {
         val (sw, sh) = slideSize(z)
         val slides = z.entries().toList()
-            .filter { !it.isDirectory && Regex("^ppt/slides/slide\\d+\\.xml$").matches(it.name) }
-            .sortedBy { Regex("(\\d+)").find(it.name)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }
+            .filter { !it.isDirectory && SLIDE_FILE.matches(it.name) }
+            .sortedBy { SLIDE_NUMBER.find(it.name)?.groupValues?.get(1)?.toIntOrNull() ?: 0 }
         if (slides.isEmpty()) {
             return listOf(Chapter("Slides", "<p>This presentation has no readable slides.</p>"))
         }
@@ -71,8 +74,10 @@ object Pptx {
         var inChunk = 0
         var total = 0
         var emitted = 0
+        // Layout placeholders repeat across slides; parse each layout once per deck.
+        val layouts = HashMap<String, Placeholders>()
         for (entry in slides.take(MAX_SLIDES)) {
-            val body = slide(z, entry.name, sw, sh, mediaDir, mediaBudget)
+            val body = slide(z, entry.name, sw, sh, mediaDir, mediaBudget, layouts)
             chunk.append(body)
             total += body.length
             inChunk++
@@ -119,7 +124,15 @@ object Pptx {
         return 12192000 to 6858000
     }
 
-    private fun slide(z: ZipFile, path: String, sw: Int, sh: Int, mediaDir: File, mediaBudget: MediaBudget): String {
+    private fun slide(
+        z: ZipFile,
+        path: String,
+        sw: Int,
+        sh: Int,
+        mediaDir: File,
+        mediaBudget: MediaBudget,
+        layouts: HashMap<String, Placeholders>,
+    ): String {
         val baseDir = path.substringBeforeLast('/')
         val part = path.substringAfterLast('/')
         val links = Parts.rels(z, "$baseDir/_rels/$part.rels")
@@ -132,7 +145,11 @@ object Pptx {
         }
         val layout = links.values.firstOrNull { it.type.endsWith("/slideLayout") }
             ?.let { Parts.resolve(baseDir, it.target) }
-        val placeholders = placeholders(z, layout)
+        val ph = if (layout == null) {
+            Placeholders()
+        } else {
+            layouts.getOrPut(layout) { placeholders(z, layout) }
+        }
 
         val out = StringBuilder()
         val groups = ArrayList<Group>()
@@ -237,7 +254,7 @@ object Pptx {
 
         fun emit() {
             if (!framed) {
-                val f = placeholders.find(phIdx, phType)
+                val f = ph.find(phIdx, phType)
                 if (f == null) {
                     resetShape()
                     return

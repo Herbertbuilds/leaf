@@ -338,6 +338,83 @@ fun main() {
         check("deck css balanced", page.count { it == '{' } == page.count { it == '}' })
     }
 
+    // Placeholder boxes are cached per layout across slides; the master lays down defaults
+    // and the layout overrides matching placeholder types.
+    val deckCache = File(tmp, "deck-cache.pptx")
+    fun phSlide(n: Int, layout: Int, body: String) = listOf(
+        "ppt/slides/slide$n.xml" to
+            """<p:sld xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+               $body
+               </p:spTree></p:cSld></p:sld>""",
+        "ppt/slides/_rels/slide$n.xml.rels" to
+            """<Relationships><Relationship Id="rId1"
+               Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideLayout"
+               Target="../slideLayouts/slideLayout$layout.xml"/></Relationships>""",
+    )
+    fun phBox(type: String, text: String) =
+        """<p:sp><p:nvSpPr><p:cNvPr id="2" name="$type"/><p:cNvSpPr/><p:nvPr>
+           <p:ph type="$type"/></p:nvPr></p:nvSpPr><p:spPr/>
+           <p:txBody><a:bodyPr/><a:p><a:r><a:t>$text</a:t></a:r></a:p></p:txBody></p:sp>"""
+    zipTo(
+        deckCache,
+        listOf(
+            "ppt/presentation.xml" to
+                """<p:presentation xmlns:p="p"><p:sldSz cx="12192000" cy="6858000"/></p:presentation>""",
+            "ppt/slideMasters/slideMaster1.xml" to
+                """<p:sldMaster xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+                   <p:sp><p:nvSpPr><p:cNvPr id="2" name="Body"/><p:cNvSpPr/><p:nvPr>
+                       <p:ph type="body"/></p:nvPr></p:nvSpPr>
+                     <p:spPr><a:xfrm><a:off x="1219200" y="685800"/>
+                       <a:ext cx="2438400" cy="1371600"/></a:xfrm></p:spPr>
+                   </p:sp>
+                   </p:spTree></p:cSld></p:sldMaster>""",
+            "ppt/slideLayouts/slideLayout1.xml" to
+                """<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+                   <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr>
+                       <p:ph type="title"/></p:nvPr></p:nvSpPr>
+                     <p:spPr><a:xfrm><a:off x="457200" y="274320"/>
+                       <a:ext cx="8229600" cy="1143000"/></a:xfrm></p:spPr>
+                   </p:sp>
+                   </p:spTree></p:cSld></p:sldLayout>""",
+            "ppt/slideLayouts/_rels/slideLayout1.xml.rels" to
+                """<Relationships><Relationship Id="rId1"
+                   Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slideMaster"
+                   Target="../slideMasters/slideMaster1.xml"/></Relationships>""",
+            "ppt/slideLayouts/slideLayout2.xml" to
+                """<p:sldLayout xmlns:p="p" xmlns:a="a"><p:cSld><p:spTree>
+                   <p:sp><p:nvSpPr><p:cNvPr id="2" name="Title"/><p:cNvSpPr/><p:nvPr>
+                       <p:ph type="title"/></p:nvPr></p:nvSpPr>
+                     <p:spPr><a:xfrm><a:off x="0" y="0"/>
+                       <a:ext cx="1219200" cy="685800"/></a:xfrm></p:spPr>
+                   </p:sp>
+                   </p:spTree></p:cSld></p:sldLayout>""",
+        ) + phSlide(1, 1, phBox("title", "One") + phBox("body", "Body one")) +
+            phSlide(2, 1, phBox("title", "Two") + phBox("body", "Body two")) +
+            phSlide(3, 2, phBox("title", "Three") + phBox("body", "Body three")),
+    )
+    ZipFile(deckCache).use { z ->
+        val slides = Pptx.load(z, File(tmp, "deck-cache-media"))
+        check("cached layout keeps all slides", slides.size == 1)
+        val body = slides.first().body
+        check(
+            "layout title box repeated on slide 2",
+            body.split("One").size == 2 && body.split("Two").size == 2 &&
+                body.split("Three").size == 2
+        )
+        check(
+            "master body box inherited on both shared-layout slides",
+            body.split("left:10.00%;top:10.00%;width:20.00%;height:20.00%").size == 3
+        )
+        check(
+            "second layout title box differs",
+            body.split("left:0.00%;top:0.00%;width:10.00%;height:10.00%").size == 2
+        )
+        check(
+            "shared layout title box repeated",
+            body.split("left:3.75%;top:4.00%;width:67.50%;height:16.67%").size == 3
+        )
+    }
+
     // ---- ODT -----------------------------------------------------------------
     println("odt")
     val odt = File(tmp, "sample.odt")
