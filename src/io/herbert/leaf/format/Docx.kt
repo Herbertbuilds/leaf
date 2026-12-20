@@ -463,21 +463,26 @@ object Docx {
             }
         }
         val chunks = ArrayList<String>()
+        val cur = StringBuilder()
+        var has = false
         var start = 0
         fun addBlock(end: Int) {
-            val block = content.substring(start, end)
-            start = end
-            val last = chunks.lastOrNull()
+            val len = end - start
             // A single block can be longer than the cap when the markup cannot be cut
             // without unbalancing it; keeping its text beats dropping it.
-            if (last != null && last.length + block.length <= maxChars) {
-                chunks[chunks.size - 1] = last + block
+            if (has && cur.length + len <= maxChars) {
+                cur.append(content, start, end)
             } else {
-                chunks.add(block)
+                if (has) chunks.add(cur.toString())
+                cur.setLength(0)
+                cur.append(content, start, end)
+                has = true
             }
+            start = end
         }
         for (end in ends) addBlock(end)
         if (start < content.length) addBlock(content.length)
+        if (has) chunks.add(cur.toString())
         return if (chunks.isEmpty()) listOf(content) else chunks
     }
 

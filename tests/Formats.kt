@@ -154,6 +154,23 @@ fun main() {
     // finding block boundaries after the first one.
     val withRule = Docx.splitTopLevel("<p>a</p><hr><p>b</p><p>c</p>", 10)
     check("void tag does not block splitting", withRule.size == 3)
+    check("void tag split preserves content", withRule.joinToString("") == "<p>a</p><hr><p>b</p><p>c</p>")
+
+    // The splitter packs whole blocks up to the cap, keeps oversized blocks intact, and
+    // falls back to the original text when there are no top-level boundaries.
+    val packed = Docx.splitTopLevel("<p>a</p><p>b</p><p>c</p><p>d</p>", 18)
+    check("split packs blocks up to the cap", packed == listOf("<p>a</p><p>b</p>", "<p>c</p><p>d</p>"))
+    check("split is lossless", packed.joinToString("") == "<p>a</p><p>b</p><p>c</p><p>d</p>")
+    val oversized = Docx.splitTopLevel("<p>a</p><p>" + "x".repeat(50) + "</p><p>b</p>", 10)
+    check("split keeps an oversized block", oversized.size == 3)
+    check(
+        "split oversized block intact",
+        oversized[1] == "<p>" + "x".repeat(50) + "</p>" && oversized[2] == "<p>b</p>"
+    )
+    check("split empty content", Docx.splitTopLevel("", 10) == listOf(""))
+    check("split plain text fallback", Docx.splitTopLevel("plain text", 4) == listOf("plain text"))
+    val commented = Docx.splitTopLevel("<!-- <p>ignored</p> --><p>a</p>", 10)
+    check("split ignores comments", commented.joinToString("") == "<!-- <p>ignored</p> --><p>a</p>")
 
     // A file that stops mid-element must show what it could read and say so, instead of
     // looking like a document that genuinely ended there.
