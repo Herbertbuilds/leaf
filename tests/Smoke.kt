@@ -68,6 +68,44 @@ fun main() {
         "link quotes cannot break the attribute",
         Markdown.toHtml("[a](x\"y)").contains("href=\"x&quot;y\"")
     )
+    check("markdown code fixture", Markdown.toHtml("`x`") == "<p><code>x</code></p>")
+    check(
+        "markdown image fixture",
+        Markdown.toHtml("![alt](pic.png)") == "<p><img alt=\"alt\" src=\"pic.png\"></p>"
+    )
+    check(
+        "markdown link fixture",
+        Markdown.toHtml("[text](https://e.com)") == "<p><a href=\"https://e.com\">text</a></p>"
+    )
+    check("markdown strong star fixture", Markdown.toHtml("**b**") == "<p><strong>b</strong></p>")
+    check("markdown strong underscore fixture", Markdown.toHtml("__b__") == "<p><strong>b</strong></p>")
+    check("markdown em star fixture", Markdown.toHtml("*i*") == "<p><em>i</em></p>")
+    check("markdown em underscore fixture", Markdown.toHtml("_i_") == "<p><em>i</em></p>")
+    check("markdown ordered dot list", Markdown.toHtml("1. one") == "<ol><li>one</li></ol>")
+    check("markdown ordered paren list", Markdown.toHtml("2) two") == "<ol><li>two</li></ol>")
+    check("markdown non-list year", Markdown.toHtml("2026 was a year") == "<p>2026 was a year</p>")
+    val lfDoc = "# T\n\n- a\n\n```\ncode\n```\n"
+    check(
+        "markdown crlf matches lf",
+        Markdown.toHtml(lfDoc.replace("\n", "\r\n")) == Markdown.toHtml(lfDoc)
+    )
+    check(
+        "markdown crlf code fence fixture",
+        Markdown.toHtml(lfDoc.replace("\n", "\r\n")) ==
+            "<h1>T</h1><ul><li>a</li></ul><pre><code>code\n</code></pre>"
+    )
+    check("markdown star lookbehind", Markdown.toHtml("a*b*c") == "<p>a*b*c</p>")
+    // Underscore emphasis only refuses a preceding underscore, so the middle pair in
+    // snake_case_word still becomes emphasis exactly as before.
+    check(
+        "markdown underscore lookbehind",
+        Markdown.toHtml("snake_case_word") == "<p>snake<em>case</em>word</p>"
+    )
+    check(
+        "markdown strong vs em",
+        Markdown.toHtml("**bold** vs *em*") == "<p><strong>bold</strong> vs <em>em</em></p>"
+    )
+    check("markdown double underscore", Markdown.toHtml("__strong__") == "<p><strong>strong</strong></p>")
 
     println("rtf")
     check("paragraphs", Rtf.toText("{\\rtf1\\ansi Hello\\par World}") == "Hello\nWorld")

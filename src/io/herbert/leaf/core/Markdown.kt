@@ -6,6 +6,15 @@ package io.herbert.leaf.core
  */
 object Markdown {
 
+    private val ORDERED = Regex("^\\d+[.)]\\s")
+    private val CODE = Regex("`([^`]+)`")
+    private val IMAGE = Regex("!\\[([^\\]]*)]\\(([^)\\s]+)\\)")
+    private val LINK = Regex("\\[([^\\]]+)]\\(([^)\\s]+)\\)")
+    private val STRONG_STAR = Regex("\\*\\*([^*]+)\\*\\*")
+    private val STRONG_UNDERSCORE = Regex("__([^_]+)__")
+    private val EM_STAR = Regex("(?<![*\\w])\\*([^*\\n]+)\\*")
+    private val EM_UNDERSCORE = Regex("(?<!_)_([^_\\n]+)_")
+
     fun toHtml(src: String): String {
         val lines = src.replace("\r\n", "\n").replace('\r', '\n').split('\n')
         val out = StringBuilder(src.length + src.length / 2 + 64)
@@ -64,7 +73,7 @@ object Markdown {
             }
 
             val bullet = t.startsWith("- ") || t.startsWith("* ") || t.startsWith("+ ")
-            val ordered = Regex("^\\d+[.)]\\s").containsMatchIn(t)
+            val ordered = ORDERED.containsMatchIn(t)
             if (bullet || ordered) {
                 flush()
                 val want = if (bullet) 1 else 2
@@ -73,7 +82,7 @@ object Markdown {
                     out.append(if (want == 1) "<ul>" else "<ol>")
                     list = want
                 }
-                val item = if (bullet) t.substring(2) else t.replaceFirst(Regex("^\\d+[.)]\\s"), "")
+                val item = if (bullet) t.substring(2) else t.replaceFirst(ORDERED, "")
                 out.append("<li>").append(inline(item)).append("</li>")
                 i++; continue
             }
@@ -88,17 +97,17 @@ object Markdown {
 
     private fun inline(s: String): String {
         var t = Html.esc(s)
-        t = t.replace(Regex("`([^`]+)`")) { "<code>${it.groupValues[1]}</code>" }
-        t = t.replace(Regex("!\\[([^\\]]*)]\\(([^)\\s]+)\\)")) {
+        t = t.replace(CODE) { "<code>${it.groupValues[1]}</code>" }
+        t = t.replace(IMAGE) {
             "<img alt=\"${it.groupValues[1]}\" src=\"${it.groupValues[2]}\">"
         }
-        t = t.replace(Regex("\\[([^\\]]+)]\\(([^)\\s]+)\\)")) {
+        t = t.replace(LINK) {
             "<a href=\"${it.groupValues[2]}\">${it.groupValues[1]}</a>"
         }
-        t = t.replace(Regex("\\*\\*([^*]+)\\*\\*"), "<strong>$1</strong>")
-        t = t.replace(Regex("__([^_]+)__"), "<strong>$1</strong>")
-        t = t.replace(Regex("(?<![*\\w])\\*([^*\\n]+)\\*"), "<em>$1</em>")
-        t = t.replace(Regex("(?<!_)_([^_\\n]+)_"), "<em>$1</em>")
+        t = t.replace(STRONG_STAR, "<strong>$1</strong>")
+        t = t.replace(STRONG_UNDERSCORE, "<strong>$1</strong>")
+        t = t.replace(EM_STAR, "<em>$1</em>")
+        t = t.replace(EM_UNDERSCORE, "<em>$1</em>")
         return t
     }
 }
