@@ -86,6 +86,32 @@ fun main() {
     println("html")
     check("escape", Html.esc("a<b&c") == "a&lt;b&amp;c")
     check("escape quotes", Html.esc("say \"hi\"") == "say &quot;hi&quot;")
+    check("escape empty", Html.esc("") == "")
+    check("escape plain unchanged", Html.esc("plain") == "plain")
+    check("escape ampersand", Html.esc("&") == "&amp;")
+    check("escape angle brackets", Html.esc("<a>") == "&lt;a&gt;")
+    check("escape quote", Html.esc("a\"b") == "a&quot;b")
+    check("escape existing entity", Html.esc("&lt;") == "&amp;lt;")
+    check("escape mixed specials", Html.esc("a&b<c>d\"e") == "a&amp;b&lt;c&gt;d&quot;e")
+    check("escape repeated specials", Html.esc("&&<<>>\"\"") == "&amp;&amp;&lt;&lt;&gt;&gt;&quot;&quot;")
+    check("escape only specials", Html.esc("<>&\"") == "&lt;&gt;&amp;&quot;")
+    val escStart = "&" + "a".repeat(999)
+    val escMiddle = "a".repeat(500) + "&" + "a".repeat(499)
+    val escEnd = "a".repeat(999) + "&"
+    check("escape 1000 chars start", Html.esc(escStart) == "&amp;" + "a".repeat(999))
+    check("escape 1000 chars middle", Html.esc(escMiddle) == "a".repeat(500) + "&amp;" + "a".repeat(499))
+    check("escape 1000 chars end", Html.esc(escEnd) == "a".repeat(999) + "&amp;")
+    val oldEsc = { s: String ->
+        s.replace("&", "&amp;")
+            .replace("<", "&lt;")
+            .replace(">", "&gt;")
+            .replace("\"", "&quot;")
+    }
+    val escCases = listOf(
+        "", "plain", "&", "<a>", "a\"b", "&lt;", "a&b<c>d\"e", "&&<<>>\"\"", "<>&\"",
+        escStart, escMiddle, escEnd,
+    )
+    check("escape matches four replaces", escCases.all { Html.esc(it) == oldEsc(it) })
 
     println("css safety")
     check("hex colour", Html.cssColor("#C00000") == "#C00000")

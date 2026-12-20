@@ -3,13 +3,31 @@ package io.herbert.leaf.core
 /** HTML helpers: escaping, body extraction, tag stripping and the reader stylesheet. */
 object Html {
 
-    fun esc(s: String): String = s
-        .replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-        // Quotes matter in attribute contexts (Markdown links, image sources); in text
-        // they render as the same characters.
-        .replace("\"", "&quot;")
+    fun esc(s: String): String {
+        var at = -1
+        for (i in s.indices) {
+            val c = s[i]
+            if (c == '&' || c == '<' || c == '>' || c == '"') {
+                at = i
+                break
+            }
+        }
+        if (at < 0) return s
+        val sb = StringBuilder(s.length + s.length / 8 + 16)
+        sb.append(s, 0, at)
+        for (i in at until s.length) {
+            // Quotes matter in attribute contexts (Markdown links, image sources); in
+            // text they render as the same characters.
+            when (val c = s[i]) {
+                '&' -> sb.append("&amp;")
+                '<' -> sb.append("&lt;")
+                '>' -> sb.append("&gt;")
+                '"' -> sb.append("&quot;")
+                else -> sb.append(c)
+            }
+        }
+        return sb.toString()
+    }
 
     /**
      * A colour from a document, only when it is a literal CSS colour. Document styles are
